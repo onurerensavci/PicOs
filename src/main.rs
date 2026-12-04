@@ -3,6 +3,7 @@
 
 mod config;
 mod covers;
+mod eject;
 mod games;
 mod github;
 mod launcher;
@@ -93,6 +94,8 @@ enum Cmd {
         #[arg(long, global = true)]
         channel: Option<String>,
     },
+    /// Safely remove the SD card
+    Eject,
     /// Update PicoTools itself from GitHub
     SelfUpdate {
         #[arg(long)]
@@ -204,5 +207,11 @@ fn run(cmd: Cmd, sd: Option<PathBuf>) -> Result<()> {
             launcher::run_cli(&card()?, name, ch, yes, &data_dir())
         }
         Cmd::SelfUpdate { yes } => update::run_cli(yes),
+        Cmd::Eject => {
+            let c = card()?;
+            eject::eject(&c)?;
+            println!("{} can be removed safely.", c.display());
+            Ok(())
+        }
     }
 }

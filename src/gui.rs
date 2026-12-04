@@ -65,6 +65,7 @@ enum JobOutput {
     Latest(Channel, Box<Release>),
     Scores(Box<Preview>),
     Restart(PathBuf),
+    Ejected(PathBuf),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -77,6 +78,7 @@ enum JobKind {
     Launcher,
     Scores,
     SelfUpdate,
+    Eject,
 }
 
 struct JobState {
@@ -488,6 +490,17 @@ impl App {
             Some(Ok(JobOutput::Plan(p, o))) => self.plan = Some((*p, *o)),
             Some(Ok(JobOutput::Latest(ch, r))) => self.latest = Some((ch, *r)),
             Some(Ok(JobOutput::Scores(p))) => self.scores_preview = Some(*p),
+            Some(Ok(JobOutput::Ejected(p))) => {
+                self.cards.retain(|c| c != &p);
+                if self.card.as_ref() == Some(&p) {
+                    self.card = None;
+                    self.info = None;
+                    self.launcher_status = None;
+                    self.scores_preview = None;
+                    self.plan = None;
+                }
+                self.toast = Some((format!("{} can be removed safely", p.display()), TEAL, now));
+            }
             Some(Ok(JobOutput::Restart(exe))) => {
                 if update::restart(&exe).is_ok() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -626,9 +639,21 @@ impl App {
                             ui.painter().rect_filled(fr, CornerRadius::same(3), if frac > 0.95 { AMBER } else { TEAL });
                             ui.label(RichText::new(format!("{} free", human(i.free))).size(12.5).color(MUTED));
                         }
-                        if soft_button(ui, "⟳  Rescan", !self.busy()).clicked() {
-                            self.detect();
-                        }
+                        ui.horizontal(|ui| {
+                            if soft_button(ui, "⟳  Rescan", !self.busy()).clicked() {
+                                self.detect();
+                            }
+                            let can_eject = self.card.is_some() && !self.busy();
+                            if soft_button(ui, "⏏  Eject", can_eject).on_hover_text("Safely remove the SD card").clicked() {
+                                if let Some(c) = self.card.clone() {
+                                    self.textures.clear();
+                                    self.spawn(JobKind::Eject, "Ejecting the card", move |_, _| {
+                                        crate::eject::eject(&c)?;
+                                        Ok(JobOutput::Ejected(c))
+                                    });
+                                }
+                            }
+                        });
                         if let Some(p) = pick {
                             if !self.cards.contains(&p) {
                                 self.cards.push(p.clone());
