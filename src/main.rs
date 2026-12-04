@@ -1,6 +1,7 @@
 // No console window when the GUI is started by double-click on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod cheats;
 mod config;
 mod cardsettings;
 mod covers;
@@ -9,6 +10,7 @@ mod games;
 mod github;
 mod launcher;
 mod scores;
+mod trim;
 mod update;
 mod gui;
 mod saves;
@@ -97,6 +99,16 @@ enum Cmd {
     },
     /// Safely remove the SD card
     Eject,
+    /// Cut the unused padding off the end of the games (shows what it would free without --apply)
+    Trim {
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Copy a usrcheat.dat cheat database to the card
+    Cheats {
+        /// The usrcheat.dat file to install
+        file: PathBuf,
+    },
     /// Update PicoTools itself from GitHub
     SelfUpdate {
         #[arg(long)]
@@ -135,6 +147,15 @@ enum SavesCmd {
     List {
         #[arg(long)]
         to: Option<PathBuf>,
+    },
+    /// Put a backup back on the card (the saves on the card are backed up first)
+    Restore {
+        /// The backup's name as `saves list` shows it, e.g. 2026-12-04_213000; the newest when left out
+        name: Option<String>,
+        #[arg(long)]
+        to: Option<PathBuf>,
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -183,6 +204,28 @@ fn run(cmd: Cmd, sd: Option<PathBuf>) -> Result<()> {
         Cmd::Saves { action: SavesCmd::Backup { to, keep } } => saves::backup(&card()?, &to.unwrap_or_else(|| cfg.backup_dir()), keep, &log).map(|_| ()),
         Cmd::Saves { action: SavesCmd::List { to } } => {
             saves::print_list(&to.unwrap_or_else(|| cfg.backup_dir()));
+            Ok(())
+        }
+        Cmd::Saves { action: SavesCmd::Restore { name, to, yes } } => {
+            let dest = to.unwrap_or_else(|| cfg.backup_dir());
+            let backup = match name {
+                Some(n) => dest.join(n),
+                None => saves::list_backups(&dest).pop().ok_or_else(|| anyhow::anyhow!("no backups in {}", dest.display()))?,
+            };
+            let card = card()?;
+            if !yes {
+                println!("This would copy the saves of {} over the ones on {}. Add --yes to do it.", backup.display(), card.display());
+                return Ok(());
+            }
+            let n = saves::restore(&card, &backup, &dest, &log)?;
+            println!("Restored {n} save files.");
+            Ok(())
+        }
+        Cmd::Trim { apply } => trim::run(&card()?, apply, &log, &|_, _| {}).map(|_| ()),
+        Cmd::Cheats { file } => {
+            let card = card()?;
+            let size = cheats::install(&card, &file)?;
+            println!("Cheat database ({}) installed to {}.", util::human(size), cheats::target(&card).display());
             Ok(())
         }
         Cmd::Covers { overwrite, threads } => covers::run(&card()?, overwrite, threads, &log, &|_, _| {}).map(|_| ()),

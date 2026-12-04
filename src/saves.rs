@@ -70,7 +70,12 @@ pub fn backup(card: &Path, dest: &Path, keep: usize, log: Log) -> Result<Option<
             return Ok(None);
         }
     }
-    let target = dest.join(chrono::Local::now().format(STAMP).to_string());
+    // a backup is never written into an existing one: a second one in the same second waits
+    let mut target = dest.join(chrono::Local::now().format(STAMP).to_string());
+    while target.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        target = dest.join(chrono::Local::now().format(STAMP).to_string());
+    }
     let mut total = 0u64;
     for s in &saves {
         let rel = s.strip_prefix(card).unwrap_or(s);
@@ -110,4 +115,30 @@ pub fn print_list(dest: &Path) {
         println!("  {}  {} files, {}", b.name, b.files, human(b.size));
     }
     println!("To restore, copy the files from a backup folder back to the same place on the card.");
+}
+
+/// Puts the files of a backup back where they were on the card. What is on the card
+/// now is backed up first, so a restore can itself be undone.
+pub fn restore(card: &Path, backup_dir: &Path, dest: &Path, log: Log) -> Result<usize> {
+    if !backup_dir.is_dir() {
+        anyhow::bail!("{} is not a backup folder", backup_dir.display());
+    }
+    if let Some(p) = backup(card, dest, 0, log)? {
+        log(format!("The saves on the card were backed up to {} first.", p.file_name().unwrap().to_string_lossy()));
+    }
+    let mut count = 0usize;
+    for e in walkdir::WalkDir::new(backup_dir).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()) {
+        let rel = e.path().strip_prefix(backup_dir).unwrap_or(e.path());
+        let out = card.join(rel);
+        if let Some(p) = out.parent() {
+            fs::create_dir_all(p)?;
+        }
+        fs::copy(e.path(), &out).with_context(|| format!("copying {}", rel.display()))?;
+        if fs::read(e.path())? != fs::read(&out)? {
+            anyhow::bail!("verification failed for {}", out.display());
+        }
+        count += 1;
+        log(format!("  restored {}", rel.display()));
+    }
+    Ok(count)
 }

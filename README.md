@@ -19,6 +19,9 @@ Windows may show "Windows protected your PC" the first time, because the program
 | Overview · `scan` | Free space, games per folder, the same game in several versions, missing covers, save files, Pico files and themes |
 | Covers · `covers` | Downloads missing covers from GameTDB and converts them to Pico Launcher's format, using [PicoCover](https://scaletta.github.io/PicoCover/)'s method |
 | Saves · `saves backup` | Copies every save file into a dated folder, skips it when nothing changed, keeps the last 30. Optionally does it by itself whenever the card is inserted |
+| Saves · `saves restore` | Puts a backup's saves back on the card, after backing up the ones that are there |
+| Overview · `trim` | Cuts the unused padding off the end of the game files to free space; only files that end in pure filler are touched |
+| Overview · `cheats` | Installs a `usrcheat.dat` cheat database to `_pico`, where the launcher's cheat list (Y on a game) reads it |
 | Game selection · `select` | Fills the card with the best games from your own ROM archive, by Metacritic score (built in) or your own ranked list. Preview first, then apply |
 | Scores & publishers · `scores` | Writes `_pico/scores.txt`: the Metascore and publisher of every game on the card, for the launcher below |
 | Launcher · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask. Also sets the top screen colour fix for yellowed screens |
@@ -44,6 +47,10 @@ as released, or the **[PicoTools edition](https://github.com/onurerensavci/pico-
 - the Metascore of the highlighted game on the top screen, green from 75, yellow from 50, red below;
 - a sort by score in display settings;
 - **Menu → Publisher**: a list of the publishers on your card, most games first; pick one to see only its games.
+- a battery light and a clock in the app bar;
+- **Display settings → sliders button**: brightness, dimming when idle, the top screen colour fix, the clock, the selected game's cover as the top screen's background, and the game's language;
+- the in-game exit on cards whose kernel does not tell the launcher where it is (original R4, DSTT and clones);
+- three themes: Skull Night, Synth Grid and Mint Paper.
 
 Both read `_pico/scores.txt`, which the Scores & publishers page writes. Run it again after adding or renaming games.
 

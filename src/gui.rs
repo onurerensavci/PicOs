@@ -14,6 +14,7 @@ use crate::github::Release;
 use crate::launcher::{self, Channel};
 use crate::scores::{self, Preview};
 use crate::update;
+use crate::{cheats, trim};
 use crate::saves::{self, BackupInfo};
 use crate::sd::{self, cover_path, CardInfo, Rom};
 use crate::select::{self, Plan};
@@ -68,6 +69,13 @@ enum JobOutput {
     Ejected(PathBuf),
 }
 
+/// Something that waits for a yes in a dialog.
+#[derive(Clone)]
+enum Pending {
+    Trim,
+    Restore(PathBuf, String),
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum JobKind {
     Scan,
@@ -114,6 +122,7 @@ pub struct App {
     latest: Option<(Channel, Release)>,
     launcher_backups: Vec<launcher::Backup>,
     confirm_launcher: bool,
+    confirm_action: Option<Pending>,
     scores_preview: Option<Preview>,
     /// Result of the background look for a new PicoTools: None while it runs.
     update_check: Option<Shared<Option<Result<Option<Release>, String>>>>,
@@ -353,6 +362,7 @@ impl App {
             latest: None,
             launcher_backups: launcher::list_backups(&data_dir()),
             confirm_launcher: false,
+            confirm_action: None,
             scores_preview: None,
             update_check: None,
             app_update: None,
@@ -833,6 +843,31 @@ impl App {
                 }
             });
         });
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            section_title(ui, "Card tools");
+            ui.horizontal(|ui| {
+                if soft_button(ui, "✂  Trim games", !self.busy() && !i.roms.is_empty()).on_hover_text("Cut the unused padding off the end of the game files to free space").clicked() {
+                    self.confirm_action = Some(Pending::Trim);
+                }
+                ui.label(RichText::new("Frees the space that padding at the end of game files takes.").size(12.5).color(MUTED));
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let has = cheats::target(&i.root).is_file();
+                if soft_button(ui, if has { "★  Replace cheat database…" } else { "★  Install cheat database…" }, !self.busy()).clicked() {
+                    if let Some(file) = rfd::FileDialog::new().set_title("Choose usrcheat.dat").add_filter("Cheat database", &["dat"]).pick_file() {
+                        let now = ui.ctx().input(|x| x.time);
+                        self.toast = Some(match cheats::install(&i.root, &file) {
+                            Ok(size) => (format!("Cheat database installed ({})", human(size)), TEAL, now),
+                            Err(e) => (format!("{e:#}"), RED, now),
+                        });
+                    }
+                }
+                ui.hyperlink_to("Get usrcheat.dat (DeadSkullzJr's database)", cheats::SOURCE_URL);
+                ui.label(RichText::new(if has { "Installed: press Y on a game in the launcher." } else { "Not on the card yet." }).size(12.5).color(MUTED));
+            });
+        });
     }
 
     fn page_covers(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -984,14 +1019,16 @@ impl App {
             });
             card(&mut cols[1], |ui| {
                 section_title(ui, &format!("Backups  ({})", self.backups.len()));
+                let can_restore = !self.busy();
+                let mut restore = None;
                 egui::ScrollArea::vertical().id_salt("backuplist").max_height(360.0).show(ui, |ui| {
                     if self.backups.is_empty() {
                         ui.label(RichText::new("No backups yet.").color(MUTED));
                     }
                     for (n, b) in self.backups.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            let pretty = chrono::NaiveDateTime::parse_from_str(&b.name, "%Y-%m-%d_%H%M%S").map(|d| d.format("%d %b %Y, %H:%M").to_string()).unwrap_or(b.name.clone());
-                            ui.label(RichText::new(pretty).size(14.0));
+                            let pretty: String = chrono::NaiveDateTime::parse_from_str(&b.name, "%Y-%m-%d_%H%M%S").map(|d| d.format("%d %b %Y, %H:%M").to_string()).unwrap_or(b.name.clone());
+                            ui.label(RichText::new(&pretty).size(14.0));
                             if n == 0 {
                                 chip(ui, "latest", TEAL);
                             }
@@ -999,13 +1036,19 @@ impl App {
                                 if ui.add(egui::Button::new(RichText::new("🗁").size(13.0)).frame(false)).on_hover_text("Open this backup").clicked() {
                                     open_path(&b.path);
                                 }
+                                if ui.add_enabled(can_restore, egui::Button::new(RichText::new("↩ Restore").size(12.5))).on_hover_text("Put these saves back on the card").clicked() {
+                                    restore = Some(Pending::Restore(b.path.clone(), pretty.clone()));
+                                }
                                 ui.label(RichText::new(format!("{} file{}  ·  {}", b.files, if b.files == 1 { "" } else { "s" }, human(b.size))).size(12.5).color(MUTED));
                             });
                         });
                     }
                 });
                 ui.add_space(4.0);
-                ui.label(RichText::new("To restore, copy the files of a backup back to the same place on the card.").size(12.5).color(MUTED));
+                ui.label(RichText::new("Restore puts a backup's saves back on the card. The saves on the card are backed up first.").size(12.5).color(MUTED));
+                if restore.is_some() {
+                    self.confirm_action = restore;
+                }
             });
         });
     }
@@ -1263,6 +1306,7 @@ impl eframe::App for App {
         });
         self.confirm_dialog(ctx);
         self.confirm_launcher_dialog(ctx);
+        self.confirm_action_dialog(ctx);
         self.toast_ui(ctx);
     }
 }
@@ -1533,6 +1577,61 @@ impl App {
             });
             ui.add_space(24.0);
         });
+    }
+
+    fn confirm_action_dialog(&mut self, ctx: &egui::Context) {
+        let (Some(action), Some(card_root)) = (self.confirm_action.clone(), self.card.clone()) else {
+            self.confirm_action = None;
+            return;
+        };
+        let (title, body, note, button) = match &action {
+            Pending::Trim => (
+                "Trim the games?".to_string(),
+                format!("The unused padding at the end of each game file on {} is cut off, which frees space.", card_root.display()),
+                "Only files whose end is nothing but filler are touched, and only the filler goes. Saves are not changed. This cannot be undone on the card, but nothing a game uses is removed.",
+                "  Trim  ",
+            ),
+            Pending::Restore(_, pretty) => (
+                "Restore this backup?".to_string(),
+                format!("The saves from {pretty} will replace the ones on {}.", card_root.display()),
+                "The saves on the card now are backed up first, so this can be undone by restoring that backup.",
+                "  Restore  ",
+            ),
+        };
+        let modal = egui::Modal::new(egui::Id::new("confirm-action")).frame(egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(24)).stroke(Stroke::new(1.0_f32, STROKE))).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new(title).size(22.0).strong());
+            ui.add_space(8.0);
+            ui.label(body);
+            ui.label(RichText::new(note).color(MUTED));
+            ui.add_space(14.0);
+            let mut close = false;
+            ui.horizontal(|ui| {
+                if accent_button(ui, button, true).clicked() {
+                    match action.clone() {
+                        Pending::Trim => self.spawn(JobKind::Backup, "Trimming games", move |log, prog| {
+                            let (n, freed) = trim::run(&card_root, true, log, prog)?;
+                            Ok(JobOutput::Done(if n == 0 { "Nothing to trim".into() } else { format!("Freed {} in {n} games", human(freed)) }))
+                        }),
+                        Pending::Restore(path, _) => {
+                            let dest = self.cfg.backup_dir();
+                            self.spawn(JobKind::Backup, "Restoring saves", move |log, _| {
+                                let n = saves::restore(&card_root, &path, &dest, log)?;
+                                Ok(JobOutput::Done(format!("Restored {n} save files")))
+                            })
+                        }
+                    }
+                    close = true;
+                }
+                if soft_button(ui, "Cancel", true).clicked() {
+                    close = true;
+                }
+            });
+            close
+        });
+        if modal.inner || modal.should_close() {
+            self.confirm_action = None;
+        }
     }
 
     fn confirm_launcher_dialog(&mut self, ctx: &egui::Context) {
