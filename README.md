@@ -18,10 +18,10 @@ Windows may show "Windows protected your PC" the first time, because the program
 |---|---|
 | Overview · `scan` | Free space, games per folder, the same game in several versions, missing covers, save files, Pico files and themes |
 | Covers · `covers` | Downloads missing covers from GameTDB and converts them to Pico Launcher's format, using [PicoCover](https://scaletta.github.io/PicoCover/)'s method |
-| Saves · `saves backup` | Copies every save file into a dated folder, skips it when nothing changed, keeps the last 30 |
+| Saves · `saves backup` | Copies every save file into a dated folder, skips it when nothing changed, keeps the last 30. Optionally does it by itself whenever the card is inserted |
 | Game selection · `select` | Fills the card with the best games from your own ROM archive, by Metacritic score (built in) or your own ranked list. Preview first, then apply |
 | Scores & publishers · `scores` | Writes `_pico/scores.txt`: the Metascore and publisher of every game on the card, for the launcher below |
-| Launcher · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask |
+| Launcher · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask. Also sets the top screen colour fix for yellowed screens |
 | Settings · `self-update` | Updates PicoTools itself |
 
 ![Overview](docs/overview.png)

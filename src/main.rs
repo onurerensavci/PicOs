@@ -2,6 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod config;
+mod cardsettings;
 mod covers;
 mod eject;
 mod games;
@@ -147,6 +148,12 @@ fn attach_console() {
 
 fn main() {
     update::cleanup();
+    #[cfg(windows)]
+    unsafe {
+        // polling empty card readers must not pop up "There is no disk in the drive"
+        use windows_sys::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS};
+        SetErrorMode(SEM_FAILCRITICALERRORS);
+    }
     if std::env::args_os().len() <= 1 {
         if let Err(e) = gui::run() {
             eprintln!("Could not open the window: {e}");

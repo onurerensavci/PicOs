@@ -20,6 +20,9 @@ pub struct Config {
     /// Look for a new PicoTools version when the window opens.
     #[serde(default = "yes")]
     pub check_updates: bool,
+    /// Back up the saves by themselves whenever a card is inserted.
+    #[serde(default)]
+    pub auto_backup: bool,
 }
 
 fn yes() -> bool {

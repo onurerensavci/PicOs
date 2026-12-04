@@ -121,6 +121,12 @@ pub struct App {
     update_note: String,
     hide_update_banner: bool,
     logo: Option<TextureHandle>,
+    /// When the drives were last looked at for a card coming or going.
+    last_poll: f64,
+    /// Back up saves once the scan of a newly inserted card is done.
+    pending_auto_backup: bool,
+    /// The card's topScreenColorFix, read when its page opens.
+    color_fix: Option<u64>,
 }
 
 pub fn run() -> eframe::Result<()> {
@@ -353,6 +359,9 @@ impl App {
             update_note: String::new(),
             hide_update_banner: false,
             logo: logo_texture(&cc.egui_ctx),
+            last_poll: 0.0,
+            pending_auto_backup: false,
+            color_fix: None,
         };
         // Start page for screenshots / shortcuts: PICOTOOLS_PAGE=covers|saves|selection|settings
         app.page = match std::env::var("PICOTOOLS_PAGE").unwrap_or_default().as_str() {
@@ -461,11 +470,23 @@ impl App {
         match out {
             Some(Ok(JobOutput::Info(info))) => {
                 self.launcher_status = Some(launcher::status(&info.root));
+                self.color_fix = None;
+                let auto_backup = std::mem::take(&mut self.pending_auto_backup) && self.cfg.auto_backup && !info.saves.is_empty();
+                let backup_card = info.root.clone();
                 self.scores_preview = None;
                 self.info = Some(*info);
                 self.textures.clear();
                 if std::mem::take(&mut self.auto_plan) {
                     self.build_plan();
+                }
+                if auto_backup {
+                    let (dest, keep) = (self.cfg.backup_dir(), self.cfg.keep_backups.unwrap_or(30));
+                    self.spawn(JobKind::Backup, "Backing up saves (automatic)", move |log, _| {
+                        Ok(JobOutput::Done(match saves::backup(&backup_card, &dest, keep, log)? {
+                            Some(p) => format!("Saves backed up automatically to {}", p.file_name().unwrap().to_string_lossy()),
+                            None => "Saves unchanged since the last backup".into(),
+                        }))
+                    });
                 }
             }
             Some(Ok(JobOutput::Plan(p, o))) => self.plan = Some((*p, *o)),
@@ -932,6 +953,13 @@ impl App {
                 }
                 ui.label(RichText::new("backups").color(MUTED));
             });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut self.cfg.auto_backup, "Back up automatically whenever the card is inserted").changed() {
+                    self.cfg.save();
+                }
+                ui.label(RichText::new("(only saves that changed are copied)").color(MUTED).size(12.5));
+            });
         });
         ui.add_space(12.0);
         ui.columns(2, |cols| {
@@ -1219,6 +1247,7 @@ impl eframe::App for App {
         self.sidebar(ctx);
         self.log_panel(ctx);
         self.poll_update_check(ctx);
+        self.poll_cards(ctx);
         self.update_banner(ctx);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(28, 22))).show(ctx, |ui| match self.page {
             Page::Overview => {
@@ -1241,6 +1270,39 @@ impl eframe::App for App {
 // ---------- launcher, scores and updates ----------
 
 impl App {
+    /// Every few seconds: notices a card being inserted (selects it, reads it and, if
+    /// asked, backs up its saves) or pulled out.
+    fn poll_cards(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        ctx.request_repaint_after(Duration::from_secs(3));
+        if now - self.last_poll < 3.0 || self.busy() {
+            return;
+        }
+        self.last_poll = now;
+        let found = sd::detect_cards();
+        let new: Vec<PathBuf> = found.iter().filter(|c| !self.cards.contains(c)).cloned().collect();
+        // a detected card that is gone (picked folders that aren't cards stay)
+        let gone: Vec<PathBuf> = self.cards.iter().filter(|c| sd::is_pico_root(c) == false && !c.is_dir()).cloned().collect();
+        for g in &gone {
+            self.cards.retain(|c| c != g);
+            if self.card.as_ref() == Some(g) {
+                self.card = None;
+                self.info = None;
+                self.launcher_status = None;
+                self.scores_preview = None;
+                self.plan = None;
+            }
+        }
+        if let Some(c) = new.first() {
+            self.cards.extend(new.iter().cloned());
+            if self.card.is_none() {
+                self.card = Some(c.clone());
+                self.pending_auto_backup = self.cfg.auto_backup;
+                self.rescan();
+            }
+        }
+    }
+
     fn start_update_check(&mut self) {
         let slot: Shared<Option<Result<Option<Release>, String>>> = Arc::new(Mutex::new(None));
         let s2 = slot.clone();
@@ -1409,6 +1471,32 @@ impl App {
                                 ui.label(RichText::new(body.replace('\r', "")).size(13.0).color(MUTED));
                             });
                         });
+                    }
+                }
+            });
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                section_title(ui, "Top screen colour fix");
+                ui.label(RichText::new("For a top screen that has turned yellow with age: the launcher shifts the top screen's colours towards blue. Needs the PicoTools edition 6 or later; games are not affected.").color(MUTED).size(13.0));
+                let current = *self.color_fix.get_or_insert_with(|| crate::cardsettings::get_u64(&i.root, "topScreenColorFix").unwrap_or(0).min(3));
+                let mut pick = current;
+                ui.horizontal(|ui| {
+                    for (v, name) in [(0u64, "Off"), (1, "Light"), (2, "Medium"), (3, "Strong")] {
+                        ui.selectable_value(&mut pick, v, RichText::new(name).size(14.0));
+                    }
+                });
+                if pick != current {
+                    let value = (pick > 0).then(|| serde_json::Value::from(pick));
+                    match crate::cardsettings::set(&i.root, "topScreenColorFix", value) {
+                        Ok(()) => {
+                            self.color_fix = Some(pick);
+                            let now = ui.ctx().input(|x| x.time);
+                            self.toast = Some((format!("Top screen colour fix: {}. It applies the next time the launcher starts.", ["off", "light", "medium", "strong"][pick as usize]), TEAL, now));
+                        }
+                        Err(e) => {
+                            let now = ui.ctx().input(|x| x.time);
+                            self.toast = Some((format!("{e:#}"), RED, now));
+                        }
                     }
                 }
             });
