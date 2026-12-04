@@ -3,9 +3,14 @@
 A small, free toolbox for the SD card of a Nintendo DS flashcart running **Pico Launcher** / Pico Loader
 (DSpico, R4 and other supported carts). One program, no installation.
 
-**[Download the latest version](https://github.com/onurerensavci/PicoTools/releases/latest)**: `picotools-windows-x64.exe`
-for Windows (Linux and macOS builds are there too). Double-click it to open the window. PicoTools tells you when a
-new version is out and updates itself with one click.
+## Download
+
+**Windows: [PicoTools for Windows (.exe)](https://github.com/onurerensavci/PicoTools/releases/latest/download/picotools-windows-x64.exe)**:
+one file, no installation. Save it anywhere (your Desktop is fine) and double-click it. PicoTools tells you when a new
+version is out and updates itself with one click.
+
+Windows may show "Windows protected your PC" the first time, because the program isn't signed: click **More info**, then
+**Run anyway**. Linux builds are on the [releases page](https://github.com/onurerensavci/PicoTools/releases/latest).
 
 | Page / command | What it does |
 |---|---|

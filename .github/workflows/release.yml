@@ -26,6 +26,9 @@ jobs:
             exe: target/release/picotools
             asset: picotools-macos
     runs-on: ${{ matrix.os }}
+    # macOS runners can queue for a long time; a missing Mac build shouldn't fail the release
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

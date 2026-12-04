@@ -1,6 +1,6 @@
 [package]
 name = "picotools"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "SD card toolbox for Pico Launcher on Nintendo DS flashcarts: covers, save backups, game selection, review scores and launcher updates"
 license = "MIT AND CC-BY-NC-4.0"
@@ -29,6 +29,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # Window
 eframe = "0.33"
 rfd = "0.17"
+
+[build-dependencies]
+winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
