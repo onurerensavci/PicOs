@@ -120,6 +120,7 @@ pub struct App {
     app_update: Option<Release>,
     update_note: String,
     hide_update_banner: bool,
+    logo: Option<TextureHandle>,
 }
 
 pub fn run() -> eframe::Result<()> {
@@ -134,41 +135,20 @@ pub fn run() -> eframe::Result<()> {
     eframe::run_native("PicoTools", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
-/// 64x64 window icon: a little DS with a raspberry top screen.
+/// Window icon: the pixel SD card from assets/picotools.png (the exe's icon comes from the .ico).
 fn app_icon() -> egui::IconData {
-    let (w, h) = (64usize, 64usize);
-    let mut rgba = vec![0u8; w * h * 4];
-    let mut put = |x: usize, y: usize, c: [u8; 4]| {
-        let i = (y * w + x) * 4;
-        rgba[i..i + 4].copy_from_slice(&c);
-    };
-    let round = |x: i32, y: i32, x0: i32, y0: i32, x1: i32, y1: i32, r: i32| -> bool {
-        if x < x0 || x > x1 || y < y0 || y > y1 {
-            return false;
-        }
-        let cx = x.clamp(x0 + r, x1 - r);
-        let cy = y.clamp(y0 + r, y1 - r);
-        (x - cx).pow(2) + (y - cy).pow(2) <= r * r
-    };
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let mut c = [0, 0, 0, 0];
-            if round(x, y, 6, 4, 57, 30, 7) {
-                c = [0x2a, 0x30, 0x3c, 255];
-            }
-            if round(x, y, 12, 9, 51, 25, 3) {
-                c = [0xff, 0x5c, 0x7a, 255];
-            }
-            if round(x, y, 6, 33, 57, 59, 7) {
-                c = [0x2a, 0x30, 0x3c, 255];
-            }
-            if round(x, y, 18, 38, 45, 54, 2) {
-                c = [0x3d, 0xd9, 0xb3, 255];
-            }
-            put(x as usize, y as usize, c);
-        }
+    let img = image::load_from_memory(include_bytes!("../assets/picotools.png")).map(|i| i.to_rgba8());
+    match img {
+        Ok(rgba) => egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() },
+        Err(_) => egui::IconData::default(),
     }
-    egui::IconData { rgba, width: w as u32, height: h as u32 }
+}
+
+/// The same icon as a texture for the sidebar, drawn at 256 px and shown smaller.
+fn logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    let rgba = image::load_from_memory(include_bytes!("../assets/picotools-256.png")).ok()?.to_rgba8();
+    let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+    Some(ctx.load_texture("picotools-logo", ci, egui::TextureOptions::LINEAR))
 }
 
 fn style(ctx: &egui::Context) {
@@ -372,6 +352,7 @@ impl App {
             app_update: None,
             update_note: String::new(),
             hide_update_banner: false,
+            logo: logo_texture(&cc.egui_ctx),
         };
         // Start page for screenshots / shortcuts: PICOTOOLS_PAGE=covers|saves|selection|settings
         app.page = match std::env::var("PICOTOOLS_PAGE").unwrap_or_default().as_str() {
@@ -558,13 +539,9 @@ impl App {
                 // logo
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
-                    let p = ui.painter();
-                    let top = egui::Rect::from_min_size(r.min + vec2(3.0, 2.0), vec2(32.0, 16.0));
-                    let bot = egui::Rect::from_min_size(r.min + vec2(3.0, 20.0), vec2(32.0, 16.0));
-                    p.rect_filled(top, CornerRadius::same(4), STROKE);
-                    p.rect_filled(top.shrink(3.0), CornerRadius::same(2), ACCENT);
-                    p.rect_filled(bot, CornerRadius::same(4), STROKE);
-                    p.rect_filled(bot.shrink2(vec2(8.0, 3.0)), CornerRadius::same(2), TEAL);
+                    if let Some(t) = &self.logo {
+                        ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                    }
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
                         ui.label(RichText::new("PicoTools").size(20.0).strong());

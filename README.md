@@ -1,3 +1,5 @@
+<img src="assets/picotools-256.png" width="96" align="right" alt="PicoTools icon">
+
 # PicoTools
 
 A small, free toolbox for the SD card of a Nintendo DS flashcart running **Pico Launcher** / Pico Loader
