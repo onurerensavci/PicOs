@@ -10,7 +10,13 @@ A small, free toolbox for the SD card of a Nintendo DS flashcart running **Pico 
 | `covers` | Downloads missing covers from GameTDB and converts them to Pico Launcher's format (`_pico/covers/nds/<CODE>.bmp`) |
 | `select` | Fills the card with the best games from your own ROM archive, following a ranked list. Preview first, `--apply` to do it |
 
-Double-click `picotools.exe` for a simple menu, or use the commands below.
+Double-click `picotools.exe` to open the window, or use the commands below from a terminal.
+
+![Overview](docs/overview.png)
+
+| Covers | Game selection |
+|---|---|
+| ![Covers](docs/covers.png) | ![Selection](docs/selection.png) |
 
 PicoTools never downloads games. It only organises files you already have.
 

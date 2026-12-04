@@ -1,0 +1,1161 @@
+//! The PicoTools window.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use eframe::egui::{
+    self, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
+};
+
+use crate::config::{config_path, default_target, Config};
+use crate::saves::{self, BackupInfo};
+use crate::sd::{self, cover_path, CardInfo, Rom};
+use crate::select::{self, Plan};
+use crate::util::{clean_rom_name, human};
+
+// ---------- palette ----------
+const BG: Color32 = Color32::from_rgb(0x0f, 0x11, 0x16);
+const SIDEBAR: Color32 = Color32::from_rgb(0x13, 0x16, 0x1d);
+const CARD: Color32 = Color32::from_rgb(0x1a, 0x1e, 0x27);
+const CARD_HI: Color32 = Color32::from_rgb(0x22, 0x27, 0x32);
+const STROKE: Color32 = Color32::from_rgb(0x29, 0x2f, 0x3b);
+const TEXT: Color32 = Color32::from_rgb(0xe9, 0xeb, 0xf1);
+const MUTED: Color32 = Color32::from_rgb(0x8b, 0x94, 0xa8);
+const ACCENT: Color32 = Color32::from_rgb(0xff, 0x5c, 0x7a);
+const TEAL: Color32 = Color32::from_rgb(0x3d, 0xd9, 0xb3);
+const BLUE: Color32 = Color32::from_rgb(0x6a, 0xa8, 0xff);
+const AMBER: Color32 = Color32::from_rgb(0xff, 0xb5, 0x47);
+const RED: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
+
+#[derive(PartialEq, Clone, Copy)]
+enum Page {
+    Overview,
+    Covers,
+    Saves,
+    Selection,
+    Settings,
+}
+
+impl Page {
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Page::Overview => ("🏠", "Overview"),
+            Page::Covers => ("🖼", "Covers"),
+            Page::Saves => ("💾", "Saves"),
+            Page::Selection => ("★", "Game selection"),
+            Page::Settings => ("⚙", "Settings"),
+        }
+    }
+}
+
+enum JobOutput {
+    Info(Box<CardInfo>),
+    Plan(Box<Plan>, Box<select::Options>),
+    Done(String),
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum JobKind {
+    Scan,
+    Covers,
+    Backup,
+    Plan,
+    Apply,
+}
+
+struct JobState {
+    kind: JobKind,
+    title: String,
+    done: usize,
+    total: usize,
+    finished: bool,
+    output: Option<anyhow::Result<JobOutput>>,
+}
+
+type Shared<T> = Arc<Mutex<T>>;
+
+pub struct App {
+    page: Page,
+    cfg: Config,
+    cards: Vec<PathBuf>,
+    card: Option<PathBuf>,
+    info: Option<CardInfo>,
+    job: Option<Shared<JobState>>,
+    log: Shared<Vec<String>>,
+    textures: HashMap<String, Option<TextureHandle>>,
+    cover_search: String,
+    only_missing: bool,
+    plan: Option<(Plan, select::Options)>,
+    confirm_apply: bool,
+    backups: Vec<BackupInfo>,
+    keep_text: String,
+    show_log: bool,
+    toast: Option<(String, Color32, f64)>,
+    auto_plan: bool,
+}
+
+pub fn run() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("PicoTools")
+            .with_inner_size([1120.0, 740.0])
+            .with_min_inner_size([860.0, 560.0])
+            .with_icon(Arc::new(app_icon())),
+        ..Default::default()
+    };
+    eframe::run_native("PicoTools", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+/// 64x64 window icon: a little DS with a raspberry top screen.
+fn app_icon() -> egui::IconData {
+    let (w, h) = (64usize, 64usize);
+    let mut rgba = vec![0u8; w * h * 4];
+    let mut put = |x: usize, y: usize, c: [u8; 4]| {
+        let i = (y * w + x) * 4;
+        rgba[i..i + 4].copy_from_slice(&c);
+    };
+    let round = |x: i32, y: i32, x0: i32, y0: i32, x1: i32, y1: i32, r: i32| -> bool {
+        if x < x0 || x > x1 || y < y0 || y > y1 {
+            return false;
+        }
+        let cx = x.clamp(x0 + r, x1 - r);
+        let cy = y.clamp(y0 + r, y1 - r);
+        (x - cx).pow(2) + (y - cy).pow(2) <= r * r
+    };
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let mut c = [0, 0, 0, 0];
+            if round(x, y, 6, 4, 57, 30, 7) {
+                c = [0x2a, 0x30, 0x3c, 255];
+            }
+            if round(x, y, 12, 9, 51, 25, 3) {
+                c = [0xff, 0x5c, 0x7a, 255];
+            }
+            if round(x, y, 6, 33, 57, 59, 7) {
+                c = [0x2a, 0x30, 0x3c, 255];
+            }
+            if round(x, y, 18, 38, 45, 54, 2) {
+                c = [0x3d, 0xd9, 0xb3, 255];
+            }
+            put(x as usize, y as usize, c);
+        }
+    }
+    egui::IconData { rgba, width: w as u32, height: h as u32 }
+}
+
+fn style(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = BG;
+    v.window_fill = CARD;
+    v.extreme_bg_color = Color32::from_rgb(0x0b, 0x0d, 0x11);
+    v.faint_bg_color = CARD_HI;
+    v.override_text_color = Some(TEXT);
+    v.selection.bg_fill = ACCENT.linear_multiply(0.6);
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    v.hyperlink_color = BLUE;
+    v.window_corner_radius = CornerRadius::same(14);
+    v.window_stroke = Stroke::new(1.0_f32, STROKE);
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(8);
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, STROKE);
+    v.widgets.inactive.weak_bg_fill = CARD_HI;
+    v.widgets.inactive.bg_fill = CARD_HI;
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x2c, 0x32, 0x40);
+    v.widgets.hovered.bg_fill = Color32::from_rgb(0x2c, 0x32, 0x40);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x3a, 0x42, 0x52));
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(0x34, 0x3b, 0x4a);
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(10.0, 8.0);
+        s.spacing.button_padding = vec2(14.0, 7.0);
+        s.spacing.interact_size.y = 30.0;
+        use egui::TextStyle::*;
+        s.text_styles.insert(Heading, FontId::proportional(26.0));
+        s.text_styles.insert(Body, FontId::proportional(15.0));
+        s.text_styles.insert(Button, FontId::proportional(15.0));
+        s.text_styles.insert(Small, FontId::proportional(12.5));
+        s.text_styles.insert(Monospace, FontId::monospace(13.0));
+    });
+}
+
+// ---------- small widgets ----------
+
+fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, STROKE))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::same(18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+fn section_title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(16.0).strong().color(TEXT));
+    ui.add_space(2.0);
+}
+
+fn accent_button(ui: &mut Ui, text: &str, enabled: bool) -> egui::Response {
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).color(Color32::WHITE).strong().size(15.0))
+            .fill(if enabled { ACCENT } else { ACCENT.linear_multiply(0.35) })
+            .corner_radius(CornerRadius::same(10))
+            .min_size(vec2(0.0, 38.0)),
+    )
+}
+
+fn soft_button(ui: &mut Ui, text: &str, enabled: bool) -> egui::Response {
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(14.5)).corner_radius(CornerRadius::same(10)).min_size(vec2(0.0, 34.0)))
+}
+
+fn chip(ui: &mut Ui, text: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(color.linear_multiply(0.16))
+        .corner_radius(CornerRadius::same(255))
+        .inner_margin(Margin::symmetric(9, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.5).color(color).strong());
+        });
+}
+
+fn stat_tile(ui: &mut Ui, width: f32, icon: &str, value: String, label: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0_f32, STROKE))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(width - 34.0);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+                ui.painter().rect_filled(r, CornerRadius::same(12), color.linear_multiply(0.15));
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(19.0), color);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(value).size(24.0).strong().color(TEXT));
+                    ui.label(RichText::new(label).size(13.0).color(MUTED));
+                });
+            });
+        });
+}
+
+fn path_row(ui: &mut Ui, label: &str, value: &mut Option<PathBuf>, folder: bool, hint: &str) -> bool {
+    let mut changed = false;
+    ui.label(RichText::new(label).color(MUTED).size(13.0));
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 36.0), Layout::right_to_left(Align::Center), |ui| {
+        let browse = soft_button(ui, "Browse…", true);
+        let mut text = value.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        // TextEdit margins (2 x 10) come on top of desired_width
+        let w = (ui.available_width() - 22.0).max(80.0);
+        let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(w).margin(Margin::symmetric(10, 7)));
+        if resp.changed() {
+            *value = if text.trim().is_empty() { None } else { Some(PathBuf::from(text.trim().trim_matches('"'))) };
+            changed = true;
+        }
+        if browse.clicked() {
+            let picked = if folder {
+                rfd::FileDialog::new().pick_folder()
+            } else {
+                rfd::FileDialog::new().add_filter("List", &["txt", "csv"]).pick_file()
+            };
+            if let Some(p) = picked {
+                *value = Some(p);
+                changed = true;
+            }
+        }
+    });
+    ui.add_space(6.0);
+    changed
+}
+
+fn open_path(p: &Path) {
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(p).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(p).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(p).spawn();
+}
+
+fn display_name(r: &Rom) -> String {
+    clean_rom_name(&r.file_name()).trim_end_matches(".nds").to_string()
+}
+
+fn ellipsize(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max - 1).collect::<String>().trim_end())
+    }
+}
+
+fn game_row(ui: &mut Ui, r: &Rom, color: Color32, note: Option<&str>) {
+    let name = display_name(r);
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(human(r.size)).size(12.5).color(MUTED));
+            ui.label(RichText::new(r.code.as_deref().unwrap_or("----")).monospace().size(12.0).color(MUTED));
+            if let Some(n) = note {
+                chip(ui, n, AMBER);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.5, color);
+                ui.add(egui::Label::new(RichText::new(&name).size(14.0)).truncate()).on_hover_text(&name);
+            });
+        });
+    });
+}
+
+// ---------- app ----------
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        style(&cc.egui_ctx);
+        let cfg = Config::load();
+        let mut app = App {
+            page: Page::Overview,
+            keep_text: cfg.keep.join(", "),
+            cfg,
+            cards: Vec::new(),
+            card: None,
+            info: None,
+            job: None,
+            log: Arc::new(Mutex::new(Vec::new())),
+            textures: HashMap::new(),
+            cover_search: String::new(),
+            only_missing: false,
+            plan: None,
+            confirm_apply: false,
+            backups: Vec::new(),
+            show_log: false,
+            toast: None,
+            auto_plan: false,
+        };
+        // Start page for screenshots / shortcuts: PICOTOOLS_PAGE=covers|saves|selection|settings
+        app.page = match std::env::var("PICOTOOLS_PAGE").unwrap_or_default().as_str() {
+            "covers" => Page::Covers,
+            "saves" => Page::Saves,
+            "selection" => Page::Selection,
+            "settings" => Page::Settings,
+            _ => Page::Overview,
+        };
+        app.auto_plan = app.page == Page::Selection;
+        app.detect();
+        app
+    }
+
+    fn log_line(&self, s: impl Into<String>) {
+        self.log.lock().unwrap().push(s.into());
+    }
+
+    fn detect(&mut self) {
+        self.cards = sd::detect_cards();
+        if let Some(p) = &self.cfg.sd {
+            if p.is_dir() && !self.cards.contains(p) {
+                self.cards.insert(0, p.clone());
+            }
+        }
+        if self.card.as_ref().map(|c| !c.is_dir()).unwrap_or(true) {
+            self.card = self.cards.first().cloned();
+        }
+        self.backups = saves::backup_infos(&self.cfg.backup_dir());
+        self.rescan();
+    }
+
+    fn busy(&self) -> bool {
+        self.job.as_ref().map(|j| !j.lock().unwrap().finished).unwrap_or(false)
+    }
+
+    fn spawn(&mut self, kind: JobKind, title: &str, f: impl FnOnce(&(dyn Fn(String) + Sync), &(dyn Fn(usize, usize) + Sync)) -> anyhow::Result<JobOutput> + Send + 'static) {
+        let state = Arc::new(Mutex::new(JobState { kind, title: title.into(), done: 0, total: 0, finished: false, output: None }));
+        let (s2, log) = (state.clone(), self.log.clone());
+        self.log_line(format!("— {title}"));
+        std::thread::spawn(move || {
+            let logf = |m: String| log.lock().unwrap().push(m);
+            let s3 = s2.clone();
+            let prog = move |d: usize, t: usize| {
+                let mut s = s3.lock().unwrap();
+                s.done = d;
+                s.total = t;
+            };
+            let out = f(&logf, &prog);
+            let mut s = s2.lock().unwrap();
+            s.output = Some(out);
+            s.finished = true;
+        });
+        self.job = Some(state);
+    }
+
+    fn rescan(&mut self) {
+        let Some(card) = self.card.clone() else {
+            self.info = None;
+            return;
+        };
+        if self.busy() {
+            return;
+        }
+        self.spawn(JobKind::Scan, "Reading card", move |_, _| Ok(JobOutput::Info(Box::new(sd::card_info(&card)))));
+    }
+
+    fn build_plan(&mut self) {
+        let (Some(i), Some(archive), Some(rank)) = (self.info.as_ref(), self.cfg.archive.clone(), self.cfg.rank.clone()) else { return };
+        if self.busy() {
+            return;
+        }
+        let o = select::Options {
+            card: i.root.clone(),
+            target: self.cfg.target.clone().unwrap_or_else(|| default_target(&i.root)),
+            archive,
+            rank_file: rank,
+            keep: self.cfg.keep.clone(),
+            margin: self.cfg.margin_mb.unwrap_or(200) * 1024 * 1024,
+            backup_dir: self.cfg.removed_dir(),
+            allow_removing_saved: false,
+        };
+        self.spawn(JobKind::Plan, "Comparing card and archive", move |log, _| {
+            let p = select::plan(&o, log)?;
+            Ok(JobOutput::Plan(Box::new(p), Box::new(o)))
+        });
+    }
+
+    fn poll_job(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.job.clone() else { return };
+        let mut s = job.lock().unwrap();
+        if !s.finished {
+            ctx.request_repaint_after(Duration::from_millis(120));
+            return;
+        }
+        let kind = s.kind;
+        let out = s.output.take();
+        drop(s);
+        self.job = None;
+        let now = ctx.input(|i| i.time);
+        match out {
+            Some(Ok(JobOutput::Info(info))) => {
+                self.info = Some(*info);
+                self.textures.clear();
+                if std::mem::take(&mut self.auto_plan) {
+                    self.build_plan();
+                }
+            }
+            Some(Ok(JobOutput::Plan(p, o))) => self.plan = Some((*p, *o)),
+            Some(Ok(JobOutput::Done(msg))) => {
+                self.toast = Some((msg, TEAL, now));
+                self.backups = saves::backup_infos(&self.cfg.backup_dir());
+                if matches!(kind, JobKind::Covers | JobKind::Apply | JobKind::Backup) {
+                    if kind == JobKind::Apply {
+                        self.plan = None;
+                    }
+                    self.rescan();
+                }
+            }
+            Some(Err(e)) => {
+                self.log_line(format!("Error: {e:#}"));
+                self.toast = Some((format!("{e:#}"), RED, now));
+            }
+            None => {}
+        }
+    }
+
+    fn texture(&mut self, ctx: &egui::Context, card: &Path, code: &str) -> Option<TextureHandle> {
+        if let Some(t) = self.textures.get(code) {
+            return t.clone();
+        }
+        let t = image::open(cover_path(card, code)).ok().map(|img| {
+            let rgba = img.to_rgba8();
+            let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+            ctx.load_texture(format!("cover-{code}"), ci, egui::TextureOptions::LINEAR)
+        });
+        self.textures.insert(code.to_string(), t.clone());
+        t
+    }
+
+    // ---------- sidebar ----------
+    fn sidebar(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("nav")
+            .exact_width(228.0)
+            .resizable(false)
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 18)).stroke(Stroke::new(1.0_f32, STROKE)))
+            .show(ctx, |ui| {
+                // logo
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::hover());
+                    let p = ui.painter();
+                    let top = egui::Rect::from_min_size(r.min + vec2(3.0, 2.0), vec2(32.0, 16.0));
+                    let bot = egui::Rect::from_min_size(r.min + vec2(3.0, 20.0), vec2(32.0, 16.0));
+                    p.rect_filled(top, CornerRadius::same(4), STROKE);
+                    p.rect_filled(top.shrink(3.0), CornerRadius::same(2), ACCENT);
+                    p.rect_filled(bot, CornerRadius::same(4), STROKE);
+                    p.rect_filled(bot.shrink2(vec2(8.0, 3.0)), CornerRadius::same(2), TEAL);
+                    ui.vertical(|ui| {
+                        ui.add_space(1.0);
+                        ui.label(RichText::new("PicoTools").size(20.0).strong());
+                        ui.label(RichText::new(format!("v{}  ·  for Pico Launcher", env!("CARGO_PKG_VERSION"))).size(11.5).color(MUTED));
+                    });
+                });
+                ui.add_space(22.0);
+                for page in [Page::Overview, Page::Covers, Page::Saves, Page::Selection, Page::Settings] {
+                    let (icon, label) = page.label();
+                    let selected = self.page == page;
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                    let p = ui.painter();
+                    if selected {
+                        p.rect_filled(r, CornerRadius::same(10), ACCENT.linear_multiply(0.13));
+                        p.rect_filled(egui::Rect::from_min_size(r.min + vec2(0.0, 9.0), vec2(3.0, 22.0)), CornerRadius::same(2), ACCENT);
+                    } else if resp.hovered() {
+                        p.rect_filled(r, CornerRadius::same(10), CARD_HI);
+                    }
+                    let col = if selected { TEXT } else { MUTED };
+                    p.text(r.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, icon, FontId::proportional(16.0), if selected { ACCENT } else { MUTED });
+                    p.text(r.left_center() + vec2(46.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(15.0), col);
+                    if page == Page::Covers {
+                        if let Some(i) = &self.info {
+                            if !i.missing_covers.is_empty() {
+                                let t = i.missing_covers.len().to_string();
+                                let c = r.right_center() - vec2(22.0, 0.0);
+                                p.rect_filled(egui::Rect::from_center_size(c, vec2(14.0 + 7.0 * t.len() as f32, 20.0)), CornerRadius::same(10), AMBER.linear_multiply(0.2));
+                                p.text(c, Align2::CENTER_CENTER, t, FontId::proportional(12.0), AMBER);
+                            }
+                        }
+                    }
+                    if resp.clicked() {
+                        self.page = page;
+                    }
+                    ui.add_space(2.0);
+                }
+
+                // bottom: card picker
+                ui.add_space((ui.available_height() - 222.0).max(12.0));
+                {
+                    egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(12)).stroke(Stroke::new(1.0_f32, STROKE)).inner_margin(Margin::same(12)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.label(RichText::new("SD CARD").size(11.0).color(MUTED).strong());
+                        let current = self.card.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No card".into());
+                        let mut pick: Option<PathBuf> = None;
+                        egui::ComboBox::from_id_salt("card")
+                            .selected_text(RichText::new(ellipsize(&current, 22)).strong())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for c in &self.cards {
+                                    if ui.selectable_label(Some(c) == self.card.as_ref(), c.display().to_string()).clicked() {
+                                        pick = Some(c.clone());
+                                    }
+                                }
+                                if ui.selectable_label(false, "Choose folder…").clicked() {
+                                    pick = rfd::FileDialog::new().pick_folder();
+                                }
+                            });
+                        if let Some(i) = &self.info {
+                            let used = i.total.saturating_sub(i.free);
+                            let frac = if i.total > 0 { used as f32 / i.total as f32 } else { 0.0 };
+                            ui.add_space(4.0);
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+                            ui.painter().rect_filled(r, CornerRadius::same(3), STROKE);
+                            let mut fr = r;
+                            fr.set_width(r.width() * frac);
+                            ui.painter().rect_filled(fr, CornerRadius::same(3), if frac > 0.95 { AMBER } else { TEAL });
+                            ui.label(RichText::new(format!("{} free", human(i.free))).size(12.5).color(MUTED));
+                        }
+                        if soft_button(ui, "⟳  Rescan", !self.busy()).clicked() {
+                            self.detect();
+                        }
+                        if let Some(p) = pick {
+                            if !self.cards.contains(&p) {
+                                self.cards.push(p.clone());
+                            }
+                            self.card = Some(p.clone());
+                            self.cfg.sd = Some(p);
+                            self.cfg.save();
+                            self.plan = None;
+                            self.rescan();
+                        }
+                        });
+                    });
+                    ui.add_space(8.0);
+                    if ui.add(egui::Button::new(RichText::new(if self.show_log { "📋  Hide log" } else { "📋  Show log" }).size(13.0).color(MUTED)).frame(false)).clicked() {
+                        self.show_log = !self.show_log;
+                    }
+                }
+            });
+    }
+
+    fn header(&self, ui: &mut Ui, title: &str, sub: &str) {
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).size(28.0).strong());
+        ui.label(RichText::new(sub).size(14.5).color(MUTED));
+        ui.add_space(14.0);
+    }
+
+    fn job_bar(&self, ui: &mut Ui) {
+        if let Some(j) = &self.job {
+            let s = j.lock().unwrap();
+            if !s.finished {
+                card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(18.0).color(ACCENT));
+                        ui.label(RichText::new(&s.title).strong());
+                        if s.total > 0 {
+                            ui.label(RichText::new(format!("{} / {}", s.done, s.total)).color(MUTED));
+                        }
+                    });
+                    if s.total > 0 {
+                        ui.add(egui::ProgressBar::new(s.done as f32 / s.total as f32).fill(ACCENT).desired_height(8.0).corner_radius(CornerRadius::same(4)));
+                    }
+                });
+                ui.add_space(10.0);
+            }
+        }
+    }
+
+    fn no_card(&mut self, ui: &mut Ui) {
+        ui.add_space(60.0);
+        ui.vertical_centered(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(90.0, 90.0), Sense::hover());
+            ui.painter().rect_filled(r, CornerRadius::same(24), CARD_HI);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, "💾", FontId::proportional(40.0), ACCENT);
+            ui.add_space(14.0);
+            ui.label(RichText::new("Insert your SD card").size(22.0).strong());
+            ui.label(RichText::new("PicoTools looks for a drive with a _pico folder. You can also pick the card folder yourself.").color(MUTED));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let w = 330.0;
+                ui.add_space((ui.available_width() - w) / 2.0);
+                if accent_button(ui, "  Choose card folder…  ", true).clicked() {
+                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                        self.cards.push(p.clone());
+                        self.card = Some(p.clone());
+                        self.cfg.sd = Some(p);
+                        self.cfg.save();
+                        self.rescan();
+                    }
+                }
+                if soft_button(ui, "⟳  Rescan", true).clicked() {
+                    self.detect();
+                }
+            });
+        });
+    }
+
+    // ---------- pages ----------
+    fn page_overview(&mut self, ui: &mut Ui) {
+        self.header(ui, "Overview", "Everything on your card at a glance.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.overview_body(ui, &i));
+    }
+
+    fn overview_body(&mut self, ui: &mut Ui, i: &CardInfo) {
+        // storage
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(i.root.display().to_string()).size(18.0).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(format!("{} free of {}", human(i.free), human(i.total))).color(MUTED));
+                });
+            });
+            ui.add_space(8.0);
+            let games = i.rom_size();
+            let used = i.total.saturating_sub(i.free);
+            let other = used.saturating_sub(games);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(r, CornerRadius::same(8), Color32::from_rgb(0x12, 0x15, 0x1b));
+            let tot = i.total.max(1) as f32;
+            let gw = r.width() * games as f32 / tot;
+            let ow = r.width() * other as f32 / tot;
+            p.rect_filled(egui::Rect::from_min_size(r.min, vec2(gw + ow, r.height())), CornerRadius::same(8), Color32::from_rgb(0x4a, 0x52, 0x63));
+            p.rect_filled(egui::Rect::from_min_size(r.min, vec2(gw.max(8.0), r.height())), CornerRadius::same(8), ACCENT);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for (c, t) in [(ACCENT, format!("DS games  {}", human(games))), (Color32::from_rgb(0x4a, 0x52, 0x63), format!("Other  {}", human(other))), (Color32::from_rgb(0x2a, 0x30, 0x3c), format!("Free  {}", human(i.free)))] {
+                    let (d, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                    ui.painter().rect_filled(d, CornerRadius::same(3), c);
+                    ui.label(RichText::new(t).size(13.0).color(MUTED));
+                    ui.add_space(10.0);
+                }
+            });
+        });
+        ui.add_space(12.0);
+        // tiles
+        let w = (ui.available_width() - 30.0) / 4.0;
+        ui.horizontal_top(|ui| {
+            stat_tile(ui, w, "🎮", i.roms.len().to_string(), "DS games", ACCENT);
+            stat_tile(ui, w, "💾", i.saves.len().to_string(), "Save files", TEAL);
+            stat_tile(ui, w, "🖼", i.missing_covers.len().to_string(), "Missing covers", AMBER);
+            stat_tile(ui, w, "🔁", i.dups.len().to_string(), "Duplicate games", BLUE);
+        });
+        ui.add_space(12.0);
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                section_title(ui, "Pico Launcher");
+                for f in &i.pico_files {
+                    ui.horizontal(|ui| {
+                        match f.size {
+                            Some(_) => ui.label(RichText::new("✔").color(TEAL)),
+                            None => ui.label(RichText::new("✖").color(RED)),
+                        };
+                        ui.label(RichText::new(&f.label).monospace());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| match f.size {
+                            Some(s) => ui.label(RichText::new(format!("{}   {}", human(s), f.date)).size(12.5).color(MUTED)),
+                            None => ui.label(RichText::new("missing").size(12.5).color(RED)),
+                        });
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("Themes").color(MUTED).size(13.0));
+                ui.horizontal_wrapped(|ui| {
+                    if i.themes.is_empty() {
+                        ui.label(RichText::new("none").color(MUTED));
+                    }
+                    for t in &i.themes {
+                        chip(ui, t, BLUE);
+                    }
+                });
+            });
+            card(&mut cols[1], |ui| {
+                section_title(ui, "Folders");
+                for (d, n, s) in &i.per_dir {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("🗀").color(AMBER));
+                        ui.label(d);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(format!("{n} games  ·  {}", human(*s))).size(12.5).color(MUTED));
+                        });
+                    });
+                }
+                ui.add_space(10.0);
+                section_title(ui, "Same game more than once");
+                if i.dups.is_empty() {
+                    ui.label(RichText::new("No duplicates. 👍").color(MUTED));
+                }
+                for (b, v) in &i.dups {
+                    ui.horizontal_wrapped(|ui| {
+                        chip(ui, b, BLUE);
+                        ui.label(RichText::new(v.iter().map(|r| format!("{} ({})", display_name(r), r.region().unwrap_or('?'))).collect::<Vec<_>>().join("  ·  ")).size(13.5));
+                    });
+                }
+            });
+        });
+    }
+
+    fn page_covers(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.header(ui, "Covers", "Box art shown by Pico Launcher. Missing ones are downloaded from GameTDB.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        ui.horizontal(|ui| {
+            let missing = i.missing_covers.len();
+            let label = if missing > 0 { format!("⬇  Download {missing} missing covers") } else { "✔  All covers present".to_string() };
+            if accent_button(ui, &label, missing > 0 && !self.busy()).clicked() {
+                let card = i.root.clone();
+                self.spawn(JobKind::Covers, "Downloading covers", move |log, prog| {
+                    let st = crate::covers::run(&card, false, 4, log, prog)?;
+                    Ok(JobOutput::Done(format!("{} covers saved, {} not found", st.saved.len(), st.not_found.len())))
+                });
+            }
+            ui.add_space(8.0);
+            ui.checkbox(&mut self.only_missing, "Only missing");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.cover_search).hint_text("🔍  Search games").desired_width(240.0).margin(Margin::symmetric(10, 7)));
+            });
+        });
+        ui.add_space(10.0);
+        self.job_bar(ui);
+
+        let mut seen = std::collections::HashSet::new();
+        let mut games: Vec<Rom> = i.roms.iter().filter(|r| r.code.is_some() && seen.insert(r.code.clone())).cloned().collect();
+        games.sort_by_key(|a| display_name(a).to_lowercase());
+        let q = self.cover_search.to_lowercase();
+        let card_root = i.root.clone();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+                for r in &games {
+                    let name = display_name(r);
+                    if !q.is_empty() && !name.to_lowercase().contains(&q) {
+                        continue;
+                    }
+                    let code = r.code.clone().unwrap();
+                    let tex = self.texture(ctx, &card_root, &code);
+                    if self.only_missing && tex.is_some() {
+                        continue;
+                    }
+                    let (rect, resp) = ui.allocate_exact_size(vec2(152.0, 150.0), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(rect, CornerRadius::same(12), if resp.hovered() { CARD_HI } else { CARD });
+                    p.rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0_f32, STROKE), StrokeKind::Inside);
+                    let img = egui::Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(128.0, 96.0));
+                    match &tex {
+                        Some(t) => {
+                            // Pico covers are 106x96 art on a 128x96 canvas
+                            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(106.0 / 128.0, 1.0));
+                            let art = egui::Rect::from_center_size(img.center(), vec2(106.0, 96.0));
+                            p.image(t.id(), art, uv, Color32::WHITE);
+                        }
+                        None => {
+                            p.rect_filled(img, CornerRadius::same(8), Color32::from_rgb(0x15, 0x18, 0x1f));
+                            let pts = [img.left_top(), img.right_top(), img.right_bottom(), img.left_bottom(), img.left_top()];
+                            p.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0_f32, AMBER.linear_multiply(0.6)), 5.0, 4.0));
+                            p.text(img.center() - vec2(0.0, 8.0), Align2::CENTER_CENTER, "no cover", FontId::proportional(12.0), AMBER);
+                            p.text(img.center() + vec2(0.0, 10.0), Align2::CENTER_CENTER, &code, FontId::monospace(12.0), MUTED);
+                        }
+                    }
+                    p.text(rect.left_bottom() + vec2(12.0, -20.0), Align2::LEFT_CENTER, ellipsize(&name, 19), FontId::proportional(12.5), TEXT);
+                    resp.on_hover_text(format!("{name}\n{code}  ·  {}", human(r.size)));
+                }
+            });
+            ui.add_space(20.0);
+        });
+    }
+
+    fn page_saves(&mut self, ui: &mut Ui) {
+        self.header(ui, "Saves", "Dated copies of every save file on the card. Unchanged saves are not copied twice.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        self.job_bar(ui);
+        card(ui, |ui| {
+            let mut dir = Some(self.cfg.backup_dir());
+            if path_row(ui, "Backup folder (tip: a OneDrive or Google Drive folder keeps a copy in the cloud)", &mut dir, true, "") {
+                self.cfg.backup_dir = dir;
+                self.cfg.save();
+                self.backups = saves::backup_infos(&self.cfg.backup_dir());
+            }
+            ui.horizontal(|ui| {
+                let keep = self.cfg.keep_backups.unwrap_or(30);
+                let label = format!("💾  Back up {} save files now", i.saves.len());
+                if accent_button(ui, &label, !i.saves.is_empty() && !self.busy()).clicked() {
+                    let (card, dest) = (i.root.clone(), self.cfg.backup_dir());
+                    self.spawn(JobKind::Backup, "Backing up saves", move |log, _| {
+                        Ok(JobOutput::Done(match saves::backup(&card, &dest, keep, log)? {
+                            Some(p) => format!("Saves backed up to {}", p.file_name().unwrap().to_string_lossy()),
+                            None => "Saves unchanged, nothing to back up".into(),
+                        }))
+                    });
+                }
+                if soft_button(ui, "🗁  Open folder", true).clicked() {
+                    let d = self.cfg.backup_dir();
+                    let _ = std::fs::create_dir_all(&d);
+                    open_path(&d);
+                }
+                ui.add_space(10.0);
+                ui.label(RichText::new("Keep last").color(MUTED));
+                let mut k = keep;
+                if ui.add(egui::DragValue::new(&mut k).range(1..=500)).changed() {
+                    self.cfg.keep_backups = Some(k);
+                    self.cfg.save();
+                }
+                ui.label(RichText::new("backups").color(MUTED));
+            });
+        });
+        ui.add_space(12.0);
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                section_title(ui, &format!("On the card  ({})", i.saves.len()));
+                egui::ScrollArea::vertical().id_salt("savelist").max_height(360.0).show(ui, |ui| {
+                    if i.saves.is_empty() {
+                        ui.label(RichText::new("No save files yet.").color(MUTED));
+                    }
+                    for s in &i.saves {
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.5, TEAL);
+                            ui.label(RichText::new(s.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default()).size(14.0));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let sz = std::fs::metadata(s).map(|m| m.len()).unwrap_or(0);
+                                ui.label(RichText::new(human(sz)).size(12.5).color(MUTED));
+                            });
+                        });
+                    }
+                });
+            });
+            card(&mut cols[1], |ui| {
+                section_title(ui, &format!("Backups  ({})", self.backups.len()));
+                egui::ScrollArea::vertical().id_salt("backuplist").max_height(360.0).show(ui, |ui| {
+                    if self.backups.is_empty() {
+                        ui.label(RichText::new("No backups yet.").color(MUTED));
+                    }
+                    for (n, b) in self.backups.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let pretty = chrono::NaiveDateTime::parse_from_str(&b.name, "%Y-%m-%d_%H%M%S").map(|d| d.format("%d %b %Y, %H:%M").to_string()).unwrap_or(b.name.clone());
+                            ui.label(RichText::new(pretty).size(14.0));
+                            if n == 0 {
+                                chip(ui, "latest", TEAL);
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(egui::Button::new(RichText::new("🗁").size(13.0)).frame(false)).on_hover_text("Open this backup").clicked() {
+                                    open_path(&b.path);
+                                }
+                                ui.label(RichText::new(format!("{} file{}  ·  {}", b.files, if b.files == 1 { "" } else { "s" }, human(b.size))).size(12.5).color(MUTED));
+                            });
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new("To restore, copy the files of a backup back to the same place on the card.").size(12.5).color(MUTED));
+            });
+        });
+    }
+
+    fn page_selection(&mut self, ui: &mut Ui) {
+        self.header(ui, "Game selection", "Fill the card with your best games. Nothing changes until you press Apply.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            card(ui, |ui| {
+                let mut changed = false;
+                ui.columns(2, |c| {
+                    changed |= path_row(&mut c[0], "Your ROM archive (searched with all sub-folders)", &mut self.cfg.archive, true, "e.g. C:\\Users\\me\\Downloads\\ROMS");
+                    changed |= path_row(&mut c[1], "Ranked list (best first, game codes)", &mut self.cfg.rank, false, "a .txt or .csv file");
+                    let mut tgt = self.cfg.target.clone().or_else(|| Some(default_target(&i.root)));
+                    if path_row(&mut c[0], "Games folder on the card", &mut tgt, true, "") {
+                        self.cfg.target = tgt;
+                        changed = true;
+                    }
+                    c[1].label(RichText::new("Always keep (game codes, comma separated)").color(MUTED).size(13.0));
+                    let kw = c[1].available_width() - 22.0;
+                    if c[1].add(egui::TextEdit::singleline(&mut self.keep_text).hint_text("e.g. IPK, AZE").desired_width(kw).margin(Margin::symmetric(10, 7))).changed() {
+                        self.cfg.keep = self.keep_text.split(',').map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty()).collect();
+                        changed = true;
+                    }
+                    c[1].add_space(6.0);
+                    let mut m = self.cfg.margin_mb.unwrap_or(200);
+                    c[1].horizontal(|ui| {
+                        ui.label(RichText::new("Leave free").color(MUTED).size(13.0));
+                        if ui.add(egui::Slider::new(&mut m, 0..=2000).suffix(" MB")).changed() {
+                            self.cfg.margin_mb = Some(m);
+                            changed = true;
+                        }
+                    });
+                });
+                if changed {
+                    self.cfg.save();
+                    self.plan = None;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let ready = self.cfg.archive.is_some() && self.cfg.rank.is_some() && !self.busy();
+                    if accent_button(ui, "  Build plan  ", ready).clicked() {
+                        self.build_plan();
+                    }
+                    ui.label(RichText::new("Games with a save file are always kept. Regional versions count as one game.").size(12.5).color(MUTED));
+                });
+            });
+            ui.add_space(12.0);
+            self.job_bar(ui);
+
+            let Some((p, o)) = self.plan.clone() else { return };
+            let w = (ui.available_width() - 30.0) / 4.0;
+            ui.horizontal_top(|ui| {
+                stat_tile(ui, w, "✔", p.kept.len().to_string(), "Kept on card", BLUE);
+                stat_tile(ui, w, "⬇", format!("{}", p.copies.len()), &format!("Add · {}", human(p.copy_size())), TEAL);
+                stat_tile(ui, w, "🗑", format!("{}", p.remove.len()), &format!("Remove · {}", human(p.remove_size())), RED);
+                stat_tile(ui, w, "◔", human(p.free_after()), "Free space after", AMBER);
+            });
+            ui.add_space(10.0);
+            if !p.protected.is_empty() {
+                egui::Frame::new().fill(TEAL.linear_multiply(0.1)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(format!("♥  Protected because you have a save: {}", p.protected.iter().map(|s| s.trim_end_matches(".nds")).collect::<Vec<_>>().join(", "))).color(TEAL));
+                });
+                ui.add_space(8.0);
+            }
+            if !p.forced_missing.is_empty() {
+                ui.label(RichText::new(format!("⚠  Forced games that do not fit: {}", p.forced_missing.join(", "))).color(AMBER));
+            }
+            let backup_names: std::collections::HashSet<_> = p.need_backup.iter().map(|r| r.path.clone()).collect();
+            ui.columns(3, |c| {
+                card(&mut c[0], |ui| {
+                    section_title(ui, &format!("Add  ({})", p.copies.len()));
+                    egui::ScrollArea::vertical().id_salt("add").max_height(320.0).show(ui, |ui| {
+                        for r in &p.copies {
+                            game_row(ui, r, TEAL, None);
+                        }
+                    });
+                });
+                card(&mut c[1], |ui| {
+                    section_title(ui, &format!("Remove  ({})", p.remove.len()));
+                    egui::ScrollArea::vertical().id_salt("rem").max_height(320.0).show(ui, |ui| {
+                        for r in &p.remove {
+                            game_row(ui, r, RED, if backup_names.contains(&r.path) { Some("backup") } else { None });
+                        }
+                    });
+                });
+                card(&mut c[2], |ui| {
+                    section_title(ui, &format!("Keep  ({})", p.kept.len()));
+                    egui::ScrollArea::vertical().id_salt("keep").max_height(320.0).show(ui, |ui| {
+                        for r in &p.kept {
+                            game_row(ui, r, BLUE, None);
+                        }
+                    });
+                });
+            });
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let any = !p.copies.is_empty() || !p.remove.is_empty();
+                if accent_button(ui, "  Apply to card  ", any && !self.busy()).clicked() {
+                    self.confirm_apply = true;
+                }
+                if !any {
+                    ui.label(RichText::new("The card already matches the plan.").color(MUTED));
+                }
+                let _ = &o;
+            });
+            ui.add_space(24.0);
+        });
+    }
+
+    fn page_settings(&mut self, ui: &mut Ui) {
+        self.header(ui, "Settings", "Where PicoTools keeps its settings, and who made the parts it uses.");
+        card(ui, |ui| {
+            section_title(ui, "Files");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Settings file").color(MUTED));
+                ui.label(RichText::new(config_path().display().to_string()).monospace());
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Removed games without an archive copy go to").color(MUTED));
+                ui.label(RichText::new(self.cfg.removed_dir().display().to_string()).monospace());
+            });
+            if soft_button(ui, "🗁  Open PicoTools folder", true).clicked() {
+                let d = crate::config::data_dir();
+                let _ = std::fs::create_dir_all(&d);
+                open_path(&d);
+            }
+        });
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            section_title(ui, "Credits");
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Cover lookup and conversion from");
+                ui.hyperlink_to("PicoCover", "https://github.com/Scaletta/PicoCover");
+                ui.label("by Scaletta (CC BY-NC 4.0).");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Cover art from");
+                ui.hyperlink_to("GameTDB", "https://www.gametdb.com/");
+                ui.label("· Pico Launcher and Pico Loader by the");
+                ui.hyperlink_to("LNH team", "https://github.com/LNH-team");
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("PicoTools is free and for non-commercial use. It never downloads games; it only organises files you already have.").color(MUTED).size(13.0));
+        });
+    }
+
+    fn confirm_dialog(&mut self, ctx: &egui::Context) {
+        if !self.confirm_apply {
+            return;
+        }
+        let Some((p, o)) = self.plan.clone() else {
+            self.confirm_apply = false;
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("confirm-apply")).frame(egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(24)).stroke(Stroke::new(1.0_f32, STROKE))).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(RichText::new("Apply to card?").size(22.0).strong());
+            ui.add_space(8.0);
+            ui.label(format!("{} games will be copied ({}).", p.copies.len(), human(p.copy_size())));
+            ui.label(format!("{} games will be removed from {}.", p.remove.len(), o.target.display()));
+            if !p.need_backup.is_empty() {
+                ui.label(RichText::new(format!("{} of them are not in your archive and will be backed up first.", p.need_backup.len())).color(AMBER));
+            }
+            ui.label(RichText::new("Save files and everything outside the games folder stay untouched.").color(MUTED));
+            ui.add_space(14.0);
+            let mut close = false;
+            ui.horizontal(|ui| {
+                if accent_button(ui, "  Apply  ", true).clicked() {
+                    let (p2, o2) = (p.clone(), o.clone());
+                    self.spawn(JobKind::Apply, "Updating card", move |log, prog| {
+                        let r = select::apply(&o2, &p2, log, prog)?;
+                        Ok(JobOutput::Done(format!("Done: {} added, {} removed{}", r.added, r.removed, if r.failed.is_empty() { String::new() } else { format!(", {} failed", r.failed.len()) })))
+                    });
+                    close = true;
+                }
+                if soft_button(ui, "Cancel", true).clicked() {
+                    close = true;
+                }
+            });
+            close
+        });
+        if modal.inner || modal.should_close() {
+            self.confirm_apply = false;
+        }
+    }
+
+    fn log_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_log {
+            return;
+        }
+        egui::TopBottomPanel::bottom("log")
+            .resizable(true)
+            .default_height(150.0)
+            .frame(egui::Frame::new().fill(Color32::from_rgb(0x0b, 0x0d, 0x11)).inner_margin(Margin::same(10)).stroke(Stroke::new(1.0_f32, STROKE)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+                    for l in self.log.lock().unwrap().iter() {
+                        ui.label(RichText::new(l).monospace().color(MUTED));
+                    }
+                });
+            });
+    }
+
+    fn toast_ui(&mut self, ctx: &egui::Context) {
+        let Some((msg, color, t)) = self.toast.clone() else { return };
+        let now = ctx.input(|i| i.time);
+        if now - t > 5.0 {
+            self.toast = None;
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(200));
+        egui::Area::new(egui::Id::new("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).show(ctx, |ui| {
+            egui::Frame::new().fill(CARD_HI).corner_radius(CornerRadius::same(12)).stroke(Stroke::new(1.0_f32, color.linear_multiply(0.6))).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(if color == RED { "✖" } else { "✔" }).color(color));
+                    ui.label(RichText::new(msg).color(TEXT));
+                });
+            });
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_job(ctx);
+        self.sidebar(ctx);
+        self.log_panel(ctx);
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(28, 22))).show(ctx, |ui| match self.page {
+            Page::Overview => {
+                self.job_bar(ui);
+                self.page_overview(ui)
+            }
+            Page::Covers => self.page_covers(ui, ctx),
+            Page::Saves => self.page_saves(ui),
+            Page::Selection => self.page_selection(ui),
+            Page::Settings => self.page_settings(ui),
+        });
+        self.confirm_dialog(ctx);
+        self.toast_ui(ctx);
+    }
+}

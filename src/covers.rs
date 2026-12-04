@@ -7,7 +7,8 @@
 //! skips games that already have a cover unless `overwrite` is set.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -16,6 +17,7 @@ use image::imageops::{replace, resize, FilterType};
 use image::{DynamicImage, ImageBuffer, Rgba};
 
 use crate::sd::{cover_path, scan_roms, Rom};
+use crate::util::{Log, Progress};
 
 pub const DEFAULT_REGIONS: &[&str] = &["EN", "US", "JA", "EU", "FR", "DE", "IT", "ES", "NL", "PT"];
 pub const URL_TEMPLATES: &[&str] = &[
@@ -30,7 +32,7 @@ pub struct CoverStats {
     pub skipped: usize,
 }
 
-pub fn run(card: &Path, overwrite: bool, threads: usize) -> Result<CoverStats> {
+pub fn run(card: &Path, overwrite: bool, threads: usize, log: Log, progress: Progress) -> Result<CoverStats> {
     let roms = scan_roms(card, true);
     let out_dir = card.join("_pico").join("covers").join("nds");
     std::fs::create_dir_all(&out_dir).context("creating _pico/covers/nds")?;
@@ -50,7 +52,9 @@ pub fn run(card: &Path, overwrite: bool, threads: usize) -> Result<CoverStats> {
         }
         jobs.push(r);
     }
-    println!("{} games need a cover ({} already have one).", jobs.len(), stats.skipped);
+    log(format!("{} games need a cover ({} already have one).", jobs.len(), stats.skipped));
+    let total = jobs.len();
+    progress(0, total);
     if jobs.is_empty() {
         return Ok(stats);
     }
@@ -59,40 +63,38 @@ pub fn run(card: &Path, overwrite: bool, threads: usize) -> Result<CoverStats> {
         .user_agent(concat!("picotools/", env!("CARGO_PKG_VERSION"), " (+PicoCover)"))
         .timeout(Duration::from_secs(15))
         .build()?;
-    let queue = Arc::new(Mutex::new(jobs));
-    let result = Arc::new(Mutex::new(stats));
-    let card = Arc::new(card.to_path_buf());
-    let mut handles = Vec::new();
-    for _ in 0..threads.clamp(1, 8) {
-        let (queue, result, client, card) = (queue.clone(), result.clone(), client.clone(), card.clone());
-        handles.push(std::thread::spawn(move || loop {
-            let Some(rom) = queue.lock().unwrap().pop() else { break };
-            let code = rom.code.clone().unwrap();
-            let name = rom.file_name();
-            match fetch_cover(&client, &code) {
-                Some(img) => match render_cover_bmp(img).and_then(|b| std::fs::write(cover_path(&card, &code), b).map_err(Into::into)) {
-                    Ok(()) => {
-                        println!("  + {code}  {name}");
-                        result.lock().unwrap().saved.push(name);
-                    }
-                    Err(e) => {
-                        println!("  ! {code}  {name}: {e}");
+    let queue = Mutex::new(jobs);
+    let result = Mutex::new(stats);
+    let done = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..threads.clamp(1, 8) {
+            s.spawn(|| loop {
+                let Some(rom) = queue.lock().unwrap().pop() else { break };
+                let code = rom.code.clone().unwrap();
+                let name = rom.file_name();
+                match fetch_cover(&client, &code) {
+                    Some(img) => match render_cover_bmp(img).and_then(|b| std::fs::write(cover_path(card, &code), b).map_err(Into::into)) {
+                        Ok(()) => {
+                            log(format!("  + {code}  {name}"));
+                            result.lock().unwrap().saved.push(name);
+                        }
+                        Err(e) => {
+                            log(format!("  ! {code}  {name}: {e}"));
+                            result.lock().unwrap().not_found.push(name);
+                        }
+                    },
+                    None => {
+                        log(format!("  - {code}  {name}: no cover on GameTDB"));
                         result.lock().unwrap().not_found.push(name);
                     }
-                },
-                None => {
-                    println!("  - {code}  {name}: no cover on GameTDB");
-                    result.lock().unwrap().not_found.push(name);
                 }
-            }
-        }));
-    }
-    for h in handles {
-        let _ = h.join();
-    }
-    let stats = Arc::try_unwrap(result).ok().unwrap().into_inner().unwrap();
-    println!("Covers saved: {}, not found: {}, already present: {}", stats.saved.len(), stats.not_found.len(), stats.skipped);
-    println!("Cover art from GameTDB (gametdb.com), converted with PicoCover's method by Scaletta.");
+                progress(done.fetch_add(1, Ordering::SeqCst) + 1, total);
+            });
+        }
+    });
+    let stats = result.into_inner().unwrap();
+    log(format!("Covers saved: {}, not found: {}, already present: {}", stats.saved.len(), stats.not_found.len(), stats.skipped));
+    log("Cover art from GameTDB (gametdb.com), converted with PicoCover's method by Scaletta.".into());
     Ok(stats)
 }
 

@@ -1,6 +1,11 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+/// Message sink (println in the CLI, the log panel in the GUI).
+pub type Log<'a> = &'a (dyn Fn(String) + Sync);
+/// Progress sink: (done, total).
+pub type Progress<'a> = &'a (dyn Fn(usize, usize) + Sync);
+
 pub fn human(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
@@ -12,7 +17,7 @@ pub fn human(bytes: u64) -> String {
     if i == 0 {
         format!("{} B", bytes)
     } else {
-        format!("{:.2} {}", v, UNITS[i])
+        format!("{:.1} {}", v, UNITS[i])
     }
 }
 
