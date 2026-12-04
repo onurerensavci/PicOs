@@ -1,0 +1,18 @@
+# PicoTools ranked list example: first 3 characters of each game code, best first.
+# Regional versions of a game share these 3 characters, so one entry covers all of them.
+# Lines starting with # are comments. Games with a save file on the card are always kept.
+
+# Must-haves
+AZE BKI AMC A2D IPK YKW      # Zelda PH, Zelda ST, Mario Kart DS, New Super Mario Bros., Pokemon HeartGold, Kirby Super Star Ultra
+ACV ACB YR9 YQU BGT          # Castlevania DoS, PoR, OoE, Chrono Trigger, Ghost Trick
+
+# Nintendo and other top picks
+CLJ AWL ASM AYW ARM ATK AMH AWR YW2 YFE ADM CPU C2S YLZ AOS C6P ATR AZW
+A5F YLT C3J BLF AGY A2G YG3 AGC YDQ YV5 YF4 BRJ AWI BSK CVI TDV YGX YCT YNG CQ7 YCX AKY BOO
+ASC A3Y BSL BH2 CSP CHN AMT YIV YVI ADQ AFF ASF AWD A8T ATD UOR V2G AMQ ASP YSS TAD AKW AXP
+IRE BO5 B6Z ARZ YZX AY6 C32 A8N AWT CGW AND ANM AYA YYK YHL CKN VCD BSD AFU BXS AJB AGF B4T
+
+# Good games if there is room
+VPY CJR AJR CFI AXF ALK BRF ARF A6N YG4 YHN YLU ABH AHS AQW AM9 CJK YL2 ANI C6C YOG YJA CZ9 AWC B3R YP2 IRB
+CSN AEK CDG ASE AFO YEA AVJ ABL AG2 YEK AHV ACO ACL A5T YBU YYB AHE CBX VDE CB9 BKU AFA A3I YBS YP9 YW4
+AOJ YER CB6 CNJ YL3 BM4 YAW AYI ATI AWS ADR AZK ARR ANS APY
