@@ -17,6 +17,8 @@ pub struct Rom {
     pub code: Option<String>,
     /// 12-character internal title from the header.
     pub title: String,
+    /// 2-character maker (publisher) code from the header, e.g. "01" for Nintendo.
+    pub maker: Option<String>,
 }
 
 impl Rom {
@@ -41,12 +43,17 @@ pub fn read_rom(path: &Path) -> Option<Rom> {
     let mut header = [0u8; 0x12];
     let mut code = None;
     let mut title = String::new();
+    let mut maker = None;
     if size >= 0x12 {
         if let Ok(mut f) = File::open(path) {
             if f.read_exact(&mut header).is_ok() {
                 let c = &header[0x0C..0x10];
                 if c.iter().all(|b| b.is_ascii_alphanumeric()) {
                     code = Some(String::from_utf8_lossy(c).to_uppercase());
+                }
+                let m = &header[0x10..0x12];
+                if m.iter().all(|b| b.is_ascii_alphanumeric()) {
+                    maker = Some(String::from_utf8_lossy(m).to_uppercase());
                 }
                 title = String::from_utf8_lossy(&header[..12])
                     .trim_end_matches('\0')
@@ -55,7 +62,7 @@ pub fn read_rom(path: &Path) -> Option<Rom> {
             }
         }
     }
-    Some(Rom { path: path.to_path_buf(), size, code, title })
+    Some(Rom { path: path.to_path_buf(), size, code, title, maker })
 }
 
 fn skip_dir(name: &str) -> bool {

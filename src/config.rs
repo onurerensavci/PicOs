@@ -15,6 +15,15 @@ pub struct Config {
     pub margin_mb: Option<u64>,
     #[serde(default)]
     pub keep_backups: Option<usize>,
+    #[serde(default)]
+    pub launcher_channel: crate::launcher::Channel,
+    /// Look for a new PicoTools version when the window opens.
+    #[serde(default = "yes")]
+    pub check_updates: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub fn home() -> PathBuf {
@@ -31,7 +40,7 @@ pub fn config_path() -> PathBuf {
 
 impl Config {
     pub fn load() -> Config {
-        std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::from_str("{}").unwrap())
     }
     pub fn save(&self) {
         let _ = std::fs::create_dir_all(data_dir());

@@ -3,6 +3,11 @@
 
 mod config;
 mod covers;
+mod games;
+mod github;
+mod launcher;
+mod scores;
+mod update;
 mod gui;
 mod saves;
 mod sd;
@@ -48,9 +53,10 @@ enum Cmd {
         /// Folder with your ROM archive (searched recursively)
         #[arg(long)]
         archive: PathBuf,
-        /// Ranked list of game codes (CSV with a `code` column, or plain text)
+        /// Ranked list of game codes (CSV with a `code` column, or plain text).
+        /// Without it the built-in Metacritic ranking is used.
         #[arg(long)]
-        rank: PathBuf,
+        rank: Option<PathBuf>,
         /// Folder on the card that holds the games (default: <card>/ROMs/DS, else <card>/Games)
         #[arg(long)]
         target: Option<PathBuf>,
@@ -72,6 +78,41 @@ enum Cmd {
         /// Also remove games that have a save file (by default they are always kept)
         #[arg(long)]
         allow_removing_saved: bool,
+    },
+    /// Write _pico/scores.txt (Metascore and publisher of every game) for the launcher
+    Scores {
+        /// Only show what would be written
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Install or update Pico Launcher on the card
+    Launcher {
+        #[command(subcommand)]
+        action: LauncherCmd,
+        /// picotools (scores + publisher filter, default) or official
+        #[arg(long, global = true)]
+        channel: Option<String>,
+    },
+    /// Update PicoTools itself from GitHub
+    SelfUpdate {
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LauncherCmd {
+    /// Show the launcher on the card and the latest release
+    Status,
+    /// Download the latest launcher and put it on the card (the old one is backed up first)
+    Update {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Put the last backed-up launcher back
+    Restore {
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -102,6 +143,7 @@ fn attach_console() {
 }
 
 fn main() {
+    update::cleanup();
     if std::env::args_os().len() <= 1 {
         if let Err(e) = gui::run() {
             eprintln!("Could not open the window: {e}");
@@ -148,5 +190,19 @@ fn run(cmd: Cmd, sd: Option<PathBuf>) -> Result<()> {
             };
             select::run_cli(&o, apply, yes)
         }
+        Cmd::Scores { dry_run } => scores::run_cli(&card()?, dry_run, &data_dir().join("ScoresBackups")),
+        Cmd::Launcher { action, channel } => {
+            let ch = match channel {
+                Some(c) => launcher::Channel::parse(&c).ok_or_else(|| anyhow::anyhow!("unknown channel {c} (picotools or official)"))?,
+                None => cfg.launcher_channel,
+            };
+            let (name, yes) = match action {
+                LauncherCmd::Status => ("status", true),
+                LauncherCmd::Update { yes } => ("update", yes),
+                LauncherCmd::Restore { yes } => ("restore", yes),
+            };
+            launcher::run_cli(&card()?, name, ch, yes, &data_dir())
+        }
+        Cmd::SelfUpdate { yes } => update::run_cli(yes),
     }
 }

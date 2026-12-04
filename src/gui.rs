@@ -9,7 +9,11 @@ use eframe::egui::{
     self, vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, StrokeKind, TextureHandle, Ui,
 };
 
-use crate::config::{config_path, default_target, Config};
+use crate::config::{config_path, data_dir, default_target, Config};
+use crate::github::Release;
+use crate::launcher::{self, Channel};
+use crate::scores::{self, Preview};
+use crate::update;
 use crate::saves::{self, BackupInfo};
 use crate::sd::{self, cover_path, CardInfo, Rom};
 use crate::select::{self, Plan};
@@ -35,6 +39,8 @@ enum Page {
     Covers,
     Saves,
     Selection,
+    Scores,
+    Launcher,
     Settings,
 }
 
@@ -45,6 +51,8 @@ impl Page {
             Page::Covers => ("🖼", "Covers"),
             Page::Saves => ("💾", "Saves"),
             Page::Selection => ("★", "Game selection"),
+            Page::Scores => ("🏷", "Scores & publishers"),
+            Page::Launcher => ("🚀", "Launcher"),
             Page::Settings => ("⚙", "Settings"),
         }
     }
@@ -54,6 +62,9 @@ enum JobOutput {
     Info(Box<CardInfo>),
     Plan(Box<Plan>, Box<select::Options>),
     Done(String),
+    Latest(Channel, Box<Release>),
+    Scores(Box<Preview>),
+    Restart(PathBuf),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -63,6 +74,9 @@ enum JobKind {
     Backup,
     Plan,
     Apply,
+    Launcher,
+    Scores,
+    SelfUpdate,
 }
 
 struct JobState {
@@ -94,6 +108,16 @@ pub struct App {
     show_log: bool,
     toast: Option<(String, Color32, f64)>,
     auto_plan: bool,
+    launcher_status: Option<launcher::Status>,
+    latest: Option<(Channel, Release)>,
+    launcher_backups: Vec<launcher::Backup>,
+    confirm_launcher: bool,
+    scores_preview: Option<Preview>,
+    /// Result of the background look for a new PicoTools: None while it runs.
+    update_check: Option<Shared<Option<Result<Option<Release>, String>>>>,
+    app_update: Option<Release>,
+    update_note: String,
+    hide_update_banner: bool,
 }
 
 pub fn run() -> eframe::Result<()> {
@@ -337,6 +361,15 @@ impl App {
             show_log: false,
             toast: None,
             auto_plan: false,
+            launcher_status: None,
+            latest: None,
+            launcher_backups: launcher::list_backups(&data_dir()),
+            confirm_launcher: false,
+            scores_preview: None,
+            update_check: None,
+            app_update: None,
+            update_note: String::new(),
+            hide_update_banner: false,
         };
         // Start page for screenshots / shortcuts: PICOTOOLS_PAGE=covers|saves|selection|settings
         app.page = match std::env::var("PICOTOOLS_PAGE").unwrap_or_default().as_str() {
@@ -344,8 +377,13 @@ impl App {
             "saves" => Page::Saves,
             "selection" => Page::Selection,
             "settings" => Page::Settings,
+            "scores" => Page::Scores,
+            "launcher" => Page::Launcher,
             _ => Page::Overview,
         };
+        if app.cfg.check_updates && std::env::var_os("PICOTOOLS_NO_UPDATE_CHECK").is_none() {
+            app.start_update_check();
+        }
         app.auto_plan = app.page == Page::Selection;
         app.detect();
         app
@@ -405,7 +443,7 @@ impl App {
     }
 
     fn build_plan(&mut self) {
-        let (Some(i), Some(archive), Some(rank)) = (self.info.as_ref(), self.cfg.archive.clone(), self.cfg.rank.clone()) else { return };
+        let (Some(i), Some(archive), rank) = (self.info.as_ref(), self.cfg.archive.clone(), self.cfg.rank.clone()) else { return };
         if self.busy() {
             return;
         }
@@ -439,6 +477,8 @@ impl App {
         let now = ctx.input(|i| i.time);
         match out {
             Some(Ok(JobOutput::Info(info))) => {
+                self.launcher_status = Some(launcher::status(&info.root));
+                self.scores_preview = None;
                 self.info = Some(*info);
                 self.textures.clear();
                 if std::mem::take(&mut self.auto_plan) {
@@ -446,9 +486,27 @@ impl App {
                 }
             }
             Some(Ok(JobOutput::Plan(p, o))) => self.plan = Some((*p, *o)),
+            Some(Ok(JobOutput::Latest(ch, r))) => self.latest = Some((ch, *r)),
+            Some(Ok(JobOutput::Scores(p))) => self.scores_preview = Some(*p),
+            Some(Ok(JobOutput::Restart(exe))) => {
+                if update::restart(&exe).is_ok() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    self.toast = Some(("Updated. Start PicoTools again to use the new version.".into(), TEAL, now));
+                }
+            }
             Some(Ok(JobOutput::Done(msg))) => {
                 self.toast = Some((msg, TEAL, now));
                 self.backups = saves::backup_infos(&self.cfg.backup_dir());
+                if kind == JobKind::Launcher {
+                    self.launcher_backups = launcher::list_backups(&data_dir());
+                    if let Some(c) = &self.card {
+                        self.launcher_status = Some(launcher::status(c));
+                    }
+                }
+                if kind == JobKind::Scores {
+                    self.scores_preview = None;
+                }
                 if matches!(kind, JobKind::Covers | JobKind::Apply | JobKind::Backup) {
                     if kind == JobKind::Apply {
                         self.plan = None;
@@ -501,7 +559,7 @@ impl App {
                     });
                 });
                 ui.add_space(22.0);
-                for page in [Page::Overview, Page::Covers, Page::Saves, Page::Selection, Page::Settings] {
+                for page in [Page::Overview, Page::Covers, Page::Saves, Page::Selection, Page::Scores, Page::Launcher, Page::Settings] {
                     let (icon, label) = page.label();
                     let selected = self.page == page;
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
@@ -524,6 +582,10 @@ impl App {
                                 p.text(c, Align2::CENTER_CENTER, t, FontId::proportional(12.0), AMBER);
                             }
                         }
+                    }
+                    if page == Page::Settings && self.app_update.is_some() {
+                        let c = r.right_center() - vec2(22.0, 0.0);
+                        p.circle_filled(c, 4.5, ACCENT);
                     }
                     if resp.clicked() {
                         self.page = page;
@@ -770,6 +832,9 @@ impl App {
             }
             ui.add_space(8.0);
             ui.checkbox(&mut self.only_missing, "Only missing");
+            ui.add_space(8.0);
+            ui.hyperlink_to(RichText::new("PicoCover website ↗").size(13.0).color(BLUE), "https://scaletta.github.io/PicoCover/")
+                .on_hover_text("The covers here use PicoCover's lookup and conversion. The website does the same in a browser.");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.cover_search).hint_text("🔍  Search games").desired_width(240.0).margin(Margin::symmetric(10, 7)));
             });
@@ -928,7 +993,7 @@ impl App {
                 let mut changed = false;
                 ui.columns(2, |c| {
                     changed |= path_row(&mut c[0], "Your ROM archive (searched with all sub-folders)", &mut self.cfg.archive, true, "e.g. C:\\Users\\me\\Downloads\\ROMS");
-                    changed |= path_row(&mut c[1], "Ranked list (best first, game codes)", &mut self.cfg.rank, false, "a .txt or .csv file");
+                    changed |= path_row(&mut c[1], "Ranked list (optional: empty = built-in Metacritic ranking)", &mut self.cfg.rank, false, "built-in Metacritic ranking");
                     let mut tgt = self.cfg.target.clone().or_else(|| Some(default_target(&i.root)));
                     if path_row(&mut c[0], "Games folder on the card", &mut tgt, true, "") {
                         self.cfg.target = tgt;
@@ -956,7 +1021,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let ready = self.cfg.archive.is_some() && self.cfg.rank.is_some() && !self.busy();
+                    let ready = self.cfg.archive.is_some() && !self.busy();
                     if accent_button(ui, "  Build plan  ", ready).clicked() {
                         self.build_plan();
                     }
@@ -1046,6 +1111,8 @@ impl App {
             }
         });
         ui.add_space(12.0);
+        self.updates_card(ui);
+        ui.add_space(12.0);
         card(ui, |ui| {
             section_title(ui, "Credits");
             ui.horizontal_wrapped(|ui| {
@@ -1058,6 +1125,10 @@ impl App {
                 ui.hyperlink_to("GameTDB", "https://www.gametdb.com/");
                 ui.label("· Pico Launcher and Pico Loader by the");
                 ui.hyperlink_to("LNH team", "https://github.com/LNH-team");
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to("Pico Launcher Enhanced", "https://github.com/rasalopa/pico-launcher-enhanced");
+                ui.label("by rasalopa (Zlib) · review scores from Metacritic, publishers from the ROM headers.");
             });
             ui.add_space(6.0);
             ui.label(RichText::new("PicoTools is free and for non-commercial use. It never downloads games; it only organises files you already have.").color(MUTED).size(13.0));
@@ -1145,6 +1216,8 @@ impl eframe::App for App {
         self.poll_job(ctx);
         self.sidebar(ctx);
         self.log_panel(ctx);
+        self.poll_update_check(ctx);
+        self.update_banner(ctx);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(28, 22))).show(ctx, |ui| match self.page {
             Page::Overview => {
                 self.job_bar(ui);
@@ -1153,9 +1226,345 @@ impl eframe::App for App {
             Page::Covers => self.page_covers(ui, ctx),
             Page::Saves => self.page_saves(ui),
             Page::Selection => self.page_selection(ui),
+            Page::Scores => self.page_scores(ui),
+            Page::Launcher => self.page_launcher(ui),
             Page::Settings => self.page_settings(ui),
         });
         self.confirm_dialog(ctx);
+        self.confirm_launcher_dialog(ctx);
         self.toast_ui(ctx);
+    }
+}
+
+// ---------- launcher, scores and updates ----------
+
+impl App {
+    fn start_update_check(&mut self) {
+        let slot: Shared<Option<Result<Option<Release>, String>>> = Arc::new(Mutex::new(None));
+        let s2 = slot.clone();
+        std::thread::spawn(move || {
+            let r = update::check().map_err(|e| format!("{e:#}"));
+            *s2.lock().unwrap() = Some(r);
+        });
+        self.update_check = Some(slot);
+        self.update_note = "Looking for a new version…".into();
+    }
+
+    fn poll_update_check(&mut self, ctx: &egui::Context) {
+        let Some(slot) = self.update_check.clone() else { return };
+        let Some(r) = slot.lock().unwrap().take() else {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        };
+        self.update_check = None;
+        match r {
+            Ok(Some(rel)) => {
+                self.update_note = format!("{} is available.", rel.title());
+                self.app_update = Some(rel);
+                self.hide_update_banner = false;
+            }
+            Ok(None) => self.update_note = format!("You have the latest version (v{}).", update::VERSION),
+            Err(e) => self.update_note = format!("Could not check: {e}"),
+        }
+    }
+
+    fn start_self_update(&mut self) {
+        let Some(rel) = self.app_update.clone() else { return };
+        if self.busy() {
+            return;
+        }
+        self.spawn(JobKind::SelfUpdate, "Updating PicoTools", move |log, prog| Ok(JobOutput::Restart(update::apply(&rel, log, prog)?)));
+    }
+
+    fn update_banner(&mut self, ctx: &egui::Context) {
+        let Some(rel) = self.app_update.clone() else { return };
+        if self.hide_update_banner {
+            return;
+        }
+        egui::TopBottomPanel::top("update-banner")
+            .frame(egui::Frame::new().fill(ACCENT.linear_multiply(0.14)).inner_margin(Margin::symmetric(20, 10)).stroke(Stroke::new(1.0_f32, ACCENT.linear_multiply(0.4))))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("⬆").color(ACCENT).size(16.0));
+                    ui.label(RichText::new(format!("PicoTools {} is available", rel.tag_name)).strong());
+                    ui.label(RichText::new(format!("you have v{}", update::VERSION)).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("✕").color(MUTED)).frame(false)).on_hover_text("Hide until next start").clicked() {
+                            self.hide_update_banner = true;
+                        }
+                        if !rel.html_url.is_empty() {
+                            ui.hyperlink_to(RichText::new("What's new").color(BLUE), &rel.html_url);
+                        }
+                        if accent_button(ui, "  Update now  ", !self.busy()).clicked() {
+                            self.start_self_update();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn updates_card(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            section_title(ui, "Updates");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("PicoTools v{}", update::VERSION)).strong());
+                ui.label(RichText::new(format!("· releases from github.com/{}", update::REPO)).color(MUTED));
+            });
+            if !self.update_note.is_empty() {
+                ui.label(RichText::new(&self.update_note).color(if self.app_update.is_some() { ACCENT } else { MUTED }));
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if soft_button(ui, "⟳  Check now", self.update_check.is_none()).clicked() {
+                    self.start_update_check();
+                }
+                if self.app_update.is_some() && accent_button(ui, "  Update now  ", !self.busy()).clicked() {
+                    self.start_self_update();
+                }
+                if ui.checkbox(&mut self.cfg.check_updates, "Check when PicoTools starts").changed() {
+                    self.cfg.save();
+                }
+            });
+        });
+    }
+
+    fn page_launcher(&mut self, ui: &mut Ui) {
+        self.header(ui, "Launcher", "Keep Pico Launcher on your card up to date. Settings, saves, covers and play data are never touched.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            self.job_bar(ui);
+            let st = self.launcher_status.clone().unwrap_or_else(|| launcher::status(&i.root));
+            card(ui, |ui| {
+                section_title(ui, "On your card");
+                ui.horizontal(|ui| {
+                    if !st.exists {
+                        chip(ui, "missing", RED);
+                        ui.label("There is no _picoboot.nds at the root of this card.");
+                    } else if let Some(m) = &st.marker {
+                        chip(ui, "installed by PicoTools", TEAL);
+                        ui.label(RichText::new(&m.title).strong());
+                        ui.label(RichText::new(format!("· {} · {}", m.repo, m.installed)).color(MUTED));
+                    } else {
+                        chip(ui, "installed by hand", AMBER);
+                        ui.label(RichText::new(format!("{} · sha256 {}…", human(st.size), &st.sha256[..12])).color(MUTED));
+                    }
+                });
+                ui.label(RichText::new(st.path.display().to_string()).monospace().color(MUTED).size(12.5));
+            });
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                section_title(ui, "Get the launcher from");
+                let mut changed = false;
+                for ch in Channel::ALL {
+                    ui.horizontal(|ui| {
+                        changed |= ui.radio_value(&mut self.cfg.launcher_channel, ch, RichText::new(ch.label()).size(14.0)).changed();
+                        ui.hyperlink_to(RichText::new(ch.repo()).size(12.5).color(MUTED), format!("https://github.com/{}/releases", ch.repo()));
+                    });
+                }
+                if changed {
+                    self.cfg.save();
+                    self.latest = None;
+                }
+                ui.add_space(6.0);
+                let ch = self.cfg.launcher_channel;
+                ui.horizontal(|ui| {
+                    if soft_button(ui, "⟳  Check for updates", !self.busy()).clicked() {
+                        self.spawn(JobKind::Launcher, "Asking GitHub for the latest launcher", move |_, _| {
+                            Ok(JobOutput::Latest(ch, Box::new(crate::github::latest_release(ch.repo())?)))
+                        });
+                    }
+                    let latest = self.latest.clone().filter(|(c, _)| *c == ch);
+                    if let Some((_, r)) = &latest {
+                        let current = st.marker.as_ref().map(|m| m.repo.eq_ignore_ascii_case(ch.repo()) && m.tag == r.tag_name).unwrap_or(false);
+                        if current {
+                            chip(ui, "up to date", TEAL);
+                        } else {
+                            let label = if st.exists { "  Install update on card  " } else { "  Install on card  " };
+                            if accent_button(ui, label, !self.busy()).clicked() {
+                                self.confirm_launcher = true;
+                            }
+                        }
+                    }
+                });
+                if let Some((_, r)) = self.latest.clone().filter(|(c, _)| *c == ch) {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(r.title()).strong());
+                        ui.label(RichText::new(r.date()).color(MUTED));
+                        if launcher::pick_asset(&r).is_none() {
+                            chip(ui, "no launcher download", RED);
+                        }
+                    });
+                    if let Some(body) = r.body.as_deref().filter(|b| !b.trim().is_empty()) {
+                        egui::Frame::new().fill(BG).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical().id_salt("notes").max_height(180.0).show(ui, |ui| {
+                                ui.label(RichText::new(body.replace('\r', "")).size(13.0).color(MUTED));
+                            });
+                        });
+                    }
+                }
+            });
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                section_title(ui, "Backups on this PC");
+                ui.label(RichText::new("Each install first copies the old launcher here, so you can always go back.").color(MUTED).size(13.0));
+                if self.launcher_backups.is_empty() {
+                    ui.label(RichText::new("No backups yet.").color(MUTED));
+                }
+                let mut restore = None;
+                for b in self.launcher_backups.iter().take(6) {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&b.label).monospace().size(13.0));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if soft_button(ui, "Put back on card", !self.busy()).clicked() {
+                                restore = Some(b.clone());
+                            }
+                        });
+                    });
+                }
+                if let Some(b) = restore {
+                    let card_root = i.root.clone();
+                    self.spawn(JobKind::Launcher, "Restoring launcher", move |log, _| {
+                        launcher::restore(&card_root, &b, &data_dir(), log)?;
+                        Ok(JobOutput::Done(format!("Restored {}", b.label)))
+                    });
+                }
+                if soft_button(ui, "🗁  Open backups folder", true).clicked() {
+                    let d = launcher::backups_dir(&data_dir());
+                    let _ = std::fs::create_dir_all(&d);
+                    open_path(&d);
+                }
+            });
+            ui.add_space(24.0);
+        });
+    }
+
+    fn confirm_launcher_dialog(&mut self, ctx: &egui::Context) {
+        if !self.confirm_launcher {
+            return;
+        }
+        let (Some((ch, rel)), Some(card_root)) = (self.latest.clone(), self.card.clone()) else {
+            self.confirm_launcher = false;
+            return;
+        };
+        let modal = egui::Modal::new(egui::Id::new("confirm-launcher")).frame(egui::Frame::new().fill(CARD).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(24)).stroke(Stroke::new(1.0_f32, STROKE))).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new("Install launcher?").size(22.0).strong());
+            ui.add_space(8.0);
+            ui.label(format!("{} will replace _picoboot.nds on {}.", rel.title(), card_root.display()));
+            ui.label(RichText::new("The current launcher is copied to this PC first. Its themes are updated; settings, saves, covers and play data stay as they are.").color(MUTED));
+            ui.add_space(14.0);
+            let mut close = false;
+            ui.horizontal(|ui| {
+                if accent_button(ui, "  Install  ", true).clicked() {
+                    self.spawn(JobKind::Launcher, "Installing launcher", move |log, prog| {
+                        let r = launcher::install(&card_root, ch.repo(), &rel, &data_dir(), log, prog)?;
+                        Ok(JobOutput::Done(format!("Launcher {} installed{}", r.tag, if r.themes > 0 { format!(" ({} theme files)", r.themes) } else { String::new() })))
+                    });
+                    close = true;
+                }
+                if soft_button(ui, "Cancel", true).clicked() {
+                    close = true;
+                }
+            });
+            close
+        });
+        if modal.inner || modal.should_close() {
+            self.confirm_launcher = false;
+        }
+    }
+
+    fn page_scores(&mut self, ui: &mut Ui) {
+        self.header(ui, "Scores & publishers", "Writes _pico/scores.txt so the launcher shows Metascores, sorts by them and filters by publisher.");
+        let Some(i) = self.info.clone() else {
+            if !self.busy() {
+                self.no_card(ui);
+            }
+            return;
+        };
+        if self.scores_preview.is_none() && !self.busy() {
+            let card_root = i.root.clone();
+            self.spawn(JobKind::Scores, "Reading games", move |_, _| Ok(JobOutput::Scores(Box::new(scores::preview(&card_root)))));
+        }
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            self.job_bar(ui);
+            let edition = self.launcher_status.as_ref().and_then(|s| s.marker.as_ref()).map(|m| m.repo.eq_ignore_ascii_case(Channel::PicoTools.repo())).unwrap_or(false);
+            if !edition {
+                egui::Frame::new().fill(AMBER.linear_multiply(0.1)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Scores and the publisher filter need the PicoTools edition of the launcher. Install it from").color(AMBER));
+                        if ui.link(RichText::new("Launcher").color(AMBER).strong()).clicked() {
+                            self.page = Page::Launcher;
+                        }
+                        ui.label(RichText::new("(other launchers just ignore the file).").color(AMBER));
+                    });
+                });
+                ui.add_space(10.0);
+            }
+            let Some(p) = self.scores_preview.clone() else { return };
+            let w = (ui.available_width() - 20.0) / 3.0;
+            ui.horizontal_top(|ui| {
+                stat_tile(ui, w, "🎮", p.games.to_string(), "Games on the card", BLUE);
+                stat_tile(ui, w, "★", p.with_score.to_string(), "With a Metascore", AMBER);
+                stat_tile(ui, w, "🏷", p.publishers.len().to_string(), "Publishers", TEAL);
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let exists = scores::scores_path(&i.root).is_file();
+                if accent_button(ui, if exists { "  Update scores.txt  " } else { "  Write scores.txt  " }, !self.busy() && p.games > 0).clicked() {
+                    let (card_root, p2) = (i.root.clone(), p.clone());
+                    self.spawn(JobKind::Scores, "Writing scores.txt", move |log, _| {
+                        scores::write(&card_root, &p2, &data_dir().join("ScoresBackups"), log)?;
+                        Ok(JobOutput::Done(format!("scores.txt written: {} games, {} publishers", p2.games, p2.publishers.len())))
+                    });
+                }
+                ui.label(RichText::new("Run it again after adding or renaming games. Scores you typed in yourself are kept.").color(MUTED).size(12.5));
+            });
+            ui.add_space(12.0);
+            ui.columns(2, |c| {
+                card(&mut c[0], |ui| {
+                    section_title(ui, "Publishers");
+                    egui::ScrollArea::vertical().id_salt("pubs").max_height(360.0).show(ui, |ui| {
+                        for (name, n) in &p.publishers {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(name).size(14.0));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(RichText::new(if *n == 1 { "1 game".to_string() } else { format!("{n} games") }).color(MUTED).size(12.5));
+                                });
+                            });
+                        }
+                    });
+                });
+                card(&mut c[1], |ui| {
+                    section_title(ui, "Games");
+                    egui::ScrollArea::vertical().id_salt("scored").max_height(360.0).show(ui, |ui| {
+                        for l in &p.lines {
+                            ui.horizontal(|ui| {
+                                let (txt, col) = match l.score {
+                                    Some(s) if s >= 75 => (s.to_string(), TEAL),
+                                    Some(s) if s >= 50 => (s.to_string(), AMBER),
+                                    Some(s) => (s.to_string(), RED),
+                                    None => ("–".to_string(), MUTED),
+                                };
+                                let (r, _) = ui.allocate_exact_size(vec2(30.0, 20.0), Sense::hover());
+                                ui.painter().rect_filled(r, CornerRadius::same(5), col.linear_multiply(0.18));
+                                ui.painter().text(r.center(), Align2::CENTER_CENTER, txt, FontId::proportional(12.5), col);
+                                let name = clean_rom_name(&l.file);
+                                let name = name.trim_end_matches(".nds").trim_end_matches(".NDS");
+                                ui.add(egui::Label::new(RichText::new(name).size(13.5)).truncate()).on_hover_text(format!("{}\n{}", l.file, l.publisher.as_deref().unwrap_or("publisher unknown")));
+                            });
+                        }
+                    });
+                });
+            });
+            ui.add_space(24.0);
+        });
     }
 }

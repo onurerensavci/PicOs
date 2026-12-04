@@ -21,7 +21,8 @@ pub struct Options {
     pub card: PathBuf,
     pub target: PathBuf,
     pub archive: PathBuf,
-    pub rank_file: PathBuf,
+    /// Ranked list of game codes; None uses the built-in Metacritic ranking.
+    pub rank_file: Option<PathBuf>,
     pub keep: Vec<String>,
     pub margin: u64,
     pub backup_dir: PathBuf,
@@ -156,7 +157,10 @@ pub fn plan(o: &Options, log: Log) -> Result<Plan> {
     if !o.archive.is_dir() {
         bail!("Archive folder not found: {}", o.archive.display());
     }
-    let (rank, file_keep) = read_rank(&o.rank_file)?;
+    let (rank, file_keep) = match &o.rank_file {
+        Some(f) => read_rank(f)?,
+        None => (crate::games::builtin_rank(), Vec::new()),
+    };
     let mut forced: Vec<String> = o.keep.iter().map(|k| k.trim().to_uppercase()).filter(|k| k.len() >= 3).map(|k| k[..3].to_string()).collect();
     forced.extend(file_keep);
 
