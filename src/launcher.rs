@@ -20,34 +20,35 @@ use crate::util::{Log, Progress};
 pub enum Channel {
     /// Pico Launcher Enhanced with review scores and the publisher filter.
     #[default]
-    PicoTools,
+    PicOs,
     /// rasalopa's Pico Launcher Enhanced, as released.
     Official,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 2] = [Channel::PicoTools, Channel::Official];
+    pub const ALL: [Channel; 2] = [Channel::PicOs, Channel::Official];
     pub fn repo(self) -> &'static str {
         match self {
-            Channel::PicoTools => "onurerensavci/pico-launcher-enhanced",
+            Channel::PicOs => "onurerensavci/pico-launcher-enhanced",
             Channel::Official => "rasalopa/pico-launcher-enhanced",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
-            Channel::PicoTools => "PicoTools edition (scores + publisher filter)",
+            Channel::PicOs => "PicOs edition (scores + publisher filter)",
             Channel::Official => "Official Pico Launcher Enhanced",
         }
     }
     pub fn parse(s: &str) -> Option<Channel> {
         match s.to_lowercase().as_str() {
-            "picotools" | "plus" | "edition" => Some(Channel::PicoTools),
+            "picos" | "picotools" | "plus" | "edition" => Some(Channel::PicOs),
             "official" | "rasalopa" | "enhanced" => Some(Channel::Official),
             _ => None,
         }
     }
 }
 
+/// Kept from when the app was called PicoTools, so cards it installed on are still known.
 const MARKER: &str = "picotools-launcher.json";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -65,7 +66,7 @@ pub struct Status {
     pub exists: bool,
     pub size: u64,
     pub sha256: String,
-    /// What PicoTools installed, when the file on the card is still that one.
+    /// What PicOs installed, when the file on the card is still that one.
     pub marker: Option<Marker>,
 }
 
@@ -183,7 +184,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
-    let tmp = path.with_extension("picotools-tmp");
+    let tmp = path.with_extension("picos-tmp");
     fs::write(&tmp, data).with_context(|| format!("writing {}", tmp.display()))?;
     // on FAT the rename fails while the target exists, and Windows won't delete a read-only file
     if let Ok(m) = fs::metadata(path) {
@@ -279,7 +280,7 @@ pub fn run_cli(card: &Path, action: &str, channel: Channel, yes: bool, data_dir:
     let st = status(card);
     match &st.marker {
         Some(m) => println!("On the card: {} ({})", m.title, m.repo),
-        None if st.exists => println!("On the card: a launcher PicoTools did not install (sha256 {}…)", &st.sha256[..12]),
+        None if st.exists => println!("On the card: a launcher PicOs did not install (sha256 {}…)", &st.sha256[..12]),
         None => println!("No _picoboot.nds on the card"),
     }
     match action {

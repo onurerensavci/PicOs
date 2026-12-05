@@ -1,13 +1,13 @@
 [package]
-name = "picotools"
-version = "0.5.0"
+name = "picos"
+version = "0.6.0"
 edition = "2021"
 description = "SD card toolbox for Pico Launcher on Nintendo DS flashcarts: covers, save backups, game selection, review scores and launcher updates"
 license = "MIT AND CC-BY-NC-4.0"
 readme = "README.md"
 
 [[bin]]
-name = "picotools"
+name = "picos"
 path = "src/main.rs"
 
 [dependencies]

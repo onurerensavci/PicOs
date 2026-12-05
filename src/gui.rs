@@ -1,4 +1,4 @@
-//! The PicoTools window.
+//! The PicOs window.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,7 +41,6 @@ enum Page {
     Saves,
     Selection,
     Scores,
-    Launcher,
     Settings,
 }
 
@@ -53,7 +52,6 @@ impl Page {
             Page::Saves => ("💾", "Saves"),
             Page::Selection => ("★", "Game selection"),
             Page::Scores => ("🏷", "Scores & publishers"),
-            Page::Launcher => ("🚀", "Launcher"),
             Page::Settings => ("⚙", "Settings"),
         }
     }
@@ -124,7 +122,7 @@ pub struct App {
     confirm_launcher: bool,
     confirm_action: Option<Pending>,
     scores_preview: Option<Preview>,
-    /// Result of the background look for a new PicoTools: None while it runs.
+    /// Result of the background look for a new PicOs: None while it runs.
     update_check: Option<Shared<Option<Result<Option<Release>, String>>>>,
     app_update: Option<Release>,
     update_note: String,
@@ -141,18 +139,18 @@ pub struct App {
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("PicoTools")
+            .with_title("PicOs")
             .with_inner_size([1120.0, 740.0])
             .with_min_inner_size([860.0, 560.0])
             .with_icon(Arc::new(app_icon())),
         ..Default::default()
     };
-    eframe::run_native("PicoTools", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("PicOs", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
-/// Window icon: the pixel SD card from assets/picotools.png (the exe's icon comes from the .ico).
+/// Window icon: the pixel SD card from assets/picos.png (the exe's icon comes from the .ico).
 fn app_icon() -> egui::IconData {
-    let img = image::load_from_memory(include_bytes!("../assets/picotools.png")).map(|i| i.to_rgba8());
+    let img = image::load_from_memory(include_bytes!("../assets/picos.png")).map(|i| i.to_rgba8());
     match img {
         Ok(rgba) => egui::IconData { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() },
         Err(_) => egui::IconData::default(),
@@ -161,9 +159,9 @@ fn app_icon() -> egui::IconData {
 
 /// The same icon as a texture for the sidebar, drawn at 256 px and shown smaller.
 fn logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
-    let rgba = image::load_from_memory(include_bytes!("../assets/picotools-256.png")).ok()?.to_rgba8();
+    let rgba = image::load_from_memory(include_bytes!("../assets/picos-256.png")).ok()?.to_rgba8();
     let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
-    Some(ctx.load_texture("picotools-logo", ci, egui::TextureOptions::LINEAR))
+    Some(ctx.load_texture("picos-logo", ci, egui::TextureOptions::LINEAR))
 }
 
 fn style(ctx: &egui::Context) {
@@ -373,17 +371,17 @@ impl App {
             pending_auto_backup: false,
             color_fix: None,
         };
-        // Start page for screenshots / shortcuts: PICOTOOLS_PAGE=covers|saves|selection|settings
-        app.page = match std::env::var("PICOTOOLS_PAGE").unwrap_or_default().as_str() {
+        // Start page for screenshots / shortcuts: PICOS_PAGE=covers|saves|selection|settings
+        app.page = match std::env::var("PICOS_PAGE").unwrap_or_default().as_str() {
             "covers" => Page::Covers,
             "saves" => Page::Saves,
             "selection" => Page::Selection,
             "settings" => Page::Settings,
             "scores" => Page::Scores,
-            "launcher" => Page::Launcher,
+            "launcher" => Page::Overview,
             _ => Page::Overview,
         };
-        if app.cfg.check_updates && std::env::var_os("PICOTOOLS_NO_UPDATE_CHECK").is_none() {
+        if app.cfg.check_updates && std::env::var_os("PICOS_NO_UPDATE_CHECK").is_none() {
             app.start_update_check();
         }
         app.auto_plan = app.page == Page::Selection;
@@ -517,7 +515,7 @@ impl App {
                 if update::restart(&exe).is_ok() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 } else {
-                    self.toast = Some(("Updated. Start PicoTools again to use the new version.".into(), TEAL, now));
+                    self.toast = Some(("Updated. Start PicOs again to use the new version.".into(), TEAL, now));
                 }
             }
             Some(Ok(JobOutput::Done(msg))) => {
@@ -575,12 +573,12 @@ impl App {
                     }
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("PicoTools").size(20.0).strong());
+                        ui.label(RichText::new("PicOs").size(20.0).strong());
                         ui.label(RichText::new(format!("v{}  ·  for Pico Launcher", env!("CARGO_PKG_VERSION"))).size(11.5).color(MUTED));
                     });
                 });
                 ui.add_space(22.0);
-                for page in [Page::Overview, Page::Covers, Page::Saves, Page::Selection, Page::Scores, Page::Launcher, Page::Settings] {
+                for page in [Page::Overview, Page::Covers, Page::Saves, Page::Selection, Page::Scores, Page::Settings] {
                     let (icon, label) = page.label();
                     let selected = self.page == page;
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
@@ -718,7 +716,7 @@ impl App {
             ui.painter().text(r.center(), Align2::CENTER_CENTER, "💾", FontId::proportional(40.0), ACCENT);
             ui.add_space(14.0);
             ui.label(RichText::new("Insert your SD card").size(22.0).strong());
-            ui.label(RichText::new("PicoTools looks for a drive with a _pico folder. You can also pick the card folder yourself.").color(MUTED));
+            ui.label(RichText::new("PicOs looks for a drive with a _pico folder. You can also pick the card folder yourself.").color(MUTED));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let w = 330.0;
@@ -748,7 +746,14 @@ impl App {
             }
             return;
         };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.overview_body(ui, &i));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            self.overview_body(ui, &i);
+            ui.add_space(18.0);
+            ui.label(RichText::new("Launcher").size(22.0).strong());
+            ui.label(RichText::new("Keep Pico Launcher on your card up to date. Settings, saves, covers and play data are never touched.").size(13.5).color(MUTED));
+            ui.add_space(10.0);
+            self.launcher_section(ui, &i);
+        });
     }
 
     fn overview_body(&mut self, ui: &mut Ui, i: &CardInfo) {
@@ -1166,7 +1171,7 @@ impl App {
     }
 
     fn page_settings(&mut self, ui: &mut Ui) {
-        self.header(ui, "Settings", "Where PicoTools keeps its settings, and who made the parts it uses.");
+        self.header(ui, "Settings", "Where PicOs keeps its settings, and who made the parts it uses.");
         card(ui, |ui| {
             section_title(ui, "Files");
             ui.horizontal(|ui| {
@@ -1177,7 +1182,7 @@ impl App {
                 ui.label(RichText::new("Removed games without an archive copy go to").color(MUTED));
                 ui.label(RichText::new(self.cfg.removed_dir().display().to_string()).monospace());
             });
-            if soft_button(ui, "🗁  Open PicoTools folder", true).clicked() {
+            if soft_button(ui, "🗁  Open PicOs folder", true).clicked() {
                 let d = crate::config::data_dir();
                 let _ = std::fs::create_dir_all(&d);
                 open_path(&d);
@@ -1204,7 +1209,7 @@ impl App {
                 ui.label("by rasalopa (Zlib) · review scores from Metacritic, publishers from the ROM headers.");
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("PicoTools is free and for non-commercial use. It never downloads games; it only organises files you already have.").color(MUTED).size(13.0));
+            ui.label(RichText::new("PicOs is free and for non-commercial use. It never downloads games; it only organises files you already have.").color(MUTED).size(13.0));
         });
     }
 
@@ -1301,7 +1306,6 @@ impl eframe::App for App {
             Page::Saves => self.page_saves(ui),
             Page::Selection => self.page_selection(ui),
             Page::Scores => self.page_scores(ui),
-            Page::Launcher => self.page_launcher(ui),
             Page::Settings => self.page_settings(ui),
         });
         self.confirm_dialog(ctx);
@@ -1381,7 +1385,7 @@ impl App {
         if self.busy() {
             return;
         }
-        self.spawn(JobKind::SelfUpdate, "Updating PicoTools", move |log, prog| Ok(JobOutput::Restart(update::apply(&rel, log, prog)?)));
+        self.spawn(JobKind::SelfUpdate, "Updating PicOs", move |log, prog| Ok(JobOutput::Restart(update::apply(&rel, log, prog)?)));
     }
 
     fn update_banner(&mut self, ctx: &egui::Context) {
@@ -1394,7 +1398,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("⬆").color(ACCENT).size(16.0));
-                    ui.label(RichText::new(format!("PicoTools {} is available", rel.tag_name)).strong());
+                    ui.label(RichText::new(format!("PicOs {} is available", rel.tag_name)).strong());
                     ui.label(RichText::new(format!("you have v{}", update::VERSION)).color(MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(egui::Button::new(RichText::new("✕").color(MUTED)).frame(false)).on_hover_text("Hide until next start").clicked() {
@@ -1415,7 +1419,7 @@ impl App {
         card(ui, |ui| {
             section_title(ui, "Updates");
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("PicoTools v{}", update::VERSION)).strong());
+                ui.label(RichText::new(format!("PicOs v{}", update::VERSION)).strong());
                 ui.label(RichText::new(format!("· releases from github.com/{}", update::REPO)).color(MUTED));
             });
             if !self.update_note.is_empty() {
@@ -1429,154 +1433,147 @@ impl App {
                 if self.app_update.is_some() && accent_button(ui, "  Update now  ", !self.busy()).clicked() {
                     self.start_self_update();
                 }
-                if ui.checkbox(&mut self.cfg.check_updates, "Check when PicoTools starts").changed() {
+                if ui.checkbox(&mut self.cfg.check_updates, "Check when PicOs starts").changed() {
                     self.cfg.save();
                 }
             });
         });
     }
 
-    fn page_launcher(&mut self, ui: &mut Ui) {
-        self.header(ui, "Launcher", "Keep Pico Launcher on your card up to date. Settings, saves, covers and play data are never touched.");
-        let Some(i) = self.info.clone() else {
-            if !self.busy() {
-                self.no_card(ui);
-            }
-            return;
-        };
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            self.job_bar(ui);
-            let st = self.launcher_status.clone().unwrap_or_else(|| launcher::status(&i.root));
-            card(ui, |ui| {
-                section_title(ui, "On your card");
-                ui.horizontal(|ui| {
-                    if !st.exists {
-                        chip(ui, "missing", RED);
-                        ui.label("There is no _picoboot.nds at the root of this card.");
-                    } else if let Some(m) = &st.marker {
-                        chip(ui, "installed by PicoTools", TEAL);
-                        ui.label(RichText::new(&m.title).strong());
-                        ui.label(RichText::new(format!("· {} · {}", m.repo, m.installed)).color(MUTED));
-                    } else {
-                        chip(ui, "installed by hand", AMBER);
-                        ui.label(RichText::new(format!("{} · sha256 {}…", human(st.size), &st.sha256[..12])).color(MUTED));
-                    }
-                });
-                ui.label(RichText::new(st.path.display().to_string()).monospace().color(MUTED).size(12.5));
-            });
-            ui.add_space(12.0);
-            card(ui, |ui| {
-                section_title(ui, "Get the launcher from");
-                let mut changed = false;
-                for ch in Channel::ALL {
-                    ui.horizontal(|ui| {
-                        changed |= ui.radio_value(&mut self.cfg.launcher_channel, ch, RichText::new(ch.label()).size(14.0)).changed();
-                        ui.hyperlink_to(RichText::new(ch.repo()).size(12.5).color(MUTED), format!("https://github.com/{}/releases", ch.repo()));
-                    });
-                }
-                if changed {
-                    self.cfg.save();
-                    self.latest = None;
-                }
-                ui.add_space(6.0);
-                let ch = self.cfg.launcher_channel;
-                ui.horizontal(|ui| {
-                    if soft_button(ui, "⟳  Check for updates", !self.busy()).clicked() {
-                        self.spawn(JobKind::Launcher, "Asking GitHub for the latest launcher", move |_, _| {
-                            Ok(JobOutput::Latest(ch, Box::new(crate::github::latest_release(ch.repo())?)))
-                        });
-                    }
-                    let latest = self.latest.clone().filter(|(c, _)| *c == ch);
-                    if let Some((_, r)) = &latest {
-                        let current = st.marker.as_ref().map(|m| m.repo.eq_ignore_ascii_case(ch.repo()) && m.tag == r.tag_name).unwrap_or(false);
-                        if current {
-                            chip(ui, "up to date", TEAL);
-                        } else {
-                            let label = if st.exists { "  Install update on card  " } else { "  Install on card  " };
-                            if accent_button(ui, label, !self.busy()).clicked() {
-                                self.confirm_launcher = true;
-                            }
-                        }
-                    }
-                });
-                if let Some((_, r)) = self.latest.clone().filter(|(c, _)| *c == ch) {
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(r.title()).strong());
-                        ui.label(RichText::new(r.date()).color(MUTED));
-                        if launcher::pick_asset(&r).is_none() {
-                            chip(ui, "no launcher download", RED);
-                        }
-                    });
-                    if let Some(body) = r.body.as_deref().filter(|b| !b.trim().is_empty()) {
-                        egui::Frame::new().fill(BG).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            egui::ScrollArea::vertical().id_salt("notes").max_height(180.0).show(ui, |ui| {
-                                ui.label(RichText::new(body.replace('\r', "")).size(13.0).color(MUTED));
-                            });
-                        });
-                    }
+    /// The launcher on the card: which one it is, updates from GitHub, the top screen
+    /// colour fix and the copies kept on this PC. Part of the overview.
+    fn launcher_section(&mut self, ui: &mut Ui, i: &CardInfo) {
+        let i = i.clone();
+        let st = self.launcher_status.clone().unwrap_or_else(|| launcher::status(&i.root));
+        card(ui, |ui| {
+            section_title(ui, "On your card");
+            ui.horizontal(|ui| {
+                if !st.exists {
+                    chip(ui, "missing", RED);
+                    ui.label("There is no _picoboot.nds at the root of this card.");
+                } else if let Some(m) = &st.marker {
+                    chip(ui, "installed by PicOs", TEAL);
+                    ui.label(RichText::new(&m.title).strong());
+                    ui.label(RichText::new(format!("· {} · {}", m.repo, m.installed)).color(MUTED));
+                } else {
+                    chip(ui, "installed by hand", AMBER);
+                    ui.label(RichText::new(format!("{} · sha256 {}…", human(st.size), &st.sha256[..12])).color(MUTED));
                 }
             });
-            ui.add_space(12.0);
-            card(ui, |ui| {
-                section_title(ui, "Top screen colour fix");
-                ui.label(RichText::new("For a top screen that has turned yellow with age: the launcher shifts the top screen's colours towards blue. Needs the PicoTools edition 6 or later; games are not affected.").color(MUTED).size(13.0));
-                let current = *self.color_fix.get_or_insert_with(|| crate::cardsettings::get_u64(&i.root, "topScreenColorFix").unwrap_or(0).min(3));
-                let mut pick = current;
-                ui.horizontal(|ui| {
-                    for (v, name) in [(0u64, "Off"), (1, "Light"), (2, "Medium"), (3, "Strong")] {
-                        ui.selectable_value(&mut pick, v, RichText::new(name).size(14.0));
-                    }
-                });
-                if pick != current {
-                    let value = (pick > 0).then(|| serde_json::Value::from(pick));
-                    match crate::cardsettings::set(&i.root, "topScreenColorFix", value) {
-                        Ok(()) => {
-                            self.color_fix = Some(pick);
-                            let now = ui.ctx().input(|x| x.time);
-                            self.toast = Some((format!("Top screen colour fix: {}. It applies the next time the launcher starts.", ["off", "light", "medium", "strong"][pick as usize]), TEAL, now));
-                        }
-                        Err(e) => {
-                            let now = ui.ctx().input(|x| x.time);
-                            self.toast = Some((format!("{e:#}"), RED, now));
-                        }
-                    }
-                }
-            });
-            ui.add_space(12.0);
-            card(ui, |ui| {
-                section_title(ui, "Backups on this PC");
-                ui.label(RichText::new("Each install first copies the old launcher here, so you can always go back.").color(MUTED).size(13.0));
-                if self.launcher_backups.is_empty() {
-                    ui.label(RichText::new("No backups yet.").color(MUTED));
-                }
-                let mut restore = None;
-                for b in self.launcher_backups.iter().take(6) {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&b.label).monospace().size(13.0));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if soft_button(ui, "Put back on card", !self.busy()).clicked() {
-                                restore = Some(b.clone());
-                            }
-                        });
-                    });
-                }
-                if let Some(b) = restore {
-                    let card_root = i.root.clone();
-                    self.spawn(JobKind::Launcher, "Restoring launcher", move |log, _| {
-                        launcher::restore(&card_root, &b, &data_dir(), log)?;
-                        Ok(JobOutput::Done(format!("Restored {}", b.label)))
-                    });
-                }
-                if soft_button(ui, "🗁  Open backups folder", true).clicked() {
-                    let d = launcher::backups_dir(&data_dir());
-                    let _ = std::fs::create_dir_all(&d);
-                    open_path(&d);
-                }
-            });
-            ui.add_space(24.0);
+            ui.label(RichText::new(st.path.display().to_string()).monospace().color(MUTED).size(12.5));
         });
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            section_title(ui, "Get the launcher from");
+            let mut changed = false;
+            for ch in Channel::ALL {
+                ui.horizontal(|ui| {
+                    changed |= ui.radio_value(&mut self.cfg.launcher_channel, ch, RichText::new(ch.label()).size(14.0)).changed();
+                    ui.hyperlink_to(RichText::new(ch.repo()).size(12.5).color(MUTED), format!("https://github.com/{}/releases", ch.repo()));
+                });
+            }
+            if changed {
+                self.cfg.save();
+                self.latest = None;
+            }
+            ui.add_space(6.0);
+            let ch = self.cfg.launcher_channel;
+            ui.horizontal(|ui| {
+                if soft_button(ui, "⟳  Check for updates", !self.busy()).clicked() {
+                    self.spawn(JobKind::Launcher, "Asking GitHub for the latest launcher", move |_, _| {
+                        Ok(JobOutput::Latest(ch, Box::new(crate::github::latest_release(ch.repo())?)))
+                    });
+                }
+                let latest = self.latest.clone().filter(|(c, _)| *c == ch);
+                if let Some((_, r)) = &latest {
+                    let current = st.marker.as_ref().map(|m| m.repo.eq_ignore_ascii_case(ch.repo()) && m.tag == r.tag_name).unwrap_or(false);
+                    if current {
+                        chip(ui, "up to date", TEAL);
+                    } else {
+                        let label = if st.exists { "  Install update on card  " } else { "  Install on card  " };
+                        if accent_button(ui, label, !self.busy()).clicked() {
+                            self.confirm_launcher = true;
+                        }
+                    }
+                }
+            });
+            if let Some((_, r)) = self.latest.clone().filter(|(c, _)| *c == ch) {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(r.title()).strong());
+                    ui.label(RichText::new(r.date()).color(MUTED));
+                    if launcher::pick_asset(&r).is_none() {
+                        chip(ui, "no launcher download", RED);
+                    }
+                });
+                if let Some(body) = r.body.as_deref().filter(|b| !b.trim().is_empty()) {
+                    egui::Frame::new().fill(BG).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical().id_salt("notes").max_height(180.0).show(ui, |ui| {
+                            ui.label(RichText::new(body.replace('\r', "")).size(13.0).color(MUTED));
+                        });
+                    });
+                }
+            }
+        });
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            section_title(ui, "Top screen colour fix");
+            ui.label(RichText::new("For a top screen that has turned yellow with age: the launcher shifts the top screen's colours towards blue. Needs the PicOs edition 6 or later; games are not affected.").color(MUTED).size(13.0));
+            let current = *self.color_fix.get_or_insert_with(|| crate::cardsettings::get_u64(&i.root, "topScreenColorFix").unwrap_or(0).min(3));
+            let mut pick = current;
+            ui.horizontal(|ui| {
+                for (v, name) in [(0u64, "Off"), (1, "Light"), (2, "Medium"), (3, "Strong")] {
+                    ui.selectable_value(&mut pick, v, RichText::new(name).size(14.0));
+                }
+            });
+            if pick != current {
+                let value = (pick > 0).then(|| serde_json::Value::from(pick));
+                match crate::cardsettings::set(&i.root, "topScreenColorFix", value) {
+                    Ok(()) => {
+                        self.color_fix = Some(pick);
+                        let now = ui.ctx().input(|x| x.time);
+                        self.toast = Some((format!("Top screen colour fix: {}. It applies the next time the launcher starts.", ["off", "light", "medium", "strong"][pick as usize]), TEAL, now));
+                    }
+                    Err(e) => {
+                        let now = ui.ctx().input(|x| x.time);
+                        self.toast = Some((format!("{e:#}"), RED, now));
+                    }
+                }
+            }
+        });
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            section_title(ui, "Backups on this PC");
+            ui.label(RichText::new("Each install first copies the old launcher here, so you can always go back.").color(MUTED).size(13.0));
+            if self.launcher_backups.is_empty() {
+                ui.label(RichText::new("No backups yet.").color(MUTED));
+            }
+            let mut restore = None;
+            for b in self.launcher_backups.iter().take(6) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&b.label).monospace().size(13.0));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if soft_button(ui, "Put back on card", !self.busy()).clicked() {
+                            restore = Some(b.clone());
+                        }
+                    });
+                });
+            }
+            if let Some(b) = restore {
+                let card_root = i.root.clone();
+                self.spawn(JobKind::Launcher, "Restoring launcher", move |log, _| {
+                    launcher::restore(&card_root, &b, &data_dir(), log)?;
+                    Ok(JobOutput::Done(format!("Restored {}", b.label)))
+                });
+            }
+            if soft_button(ui, "🗁  Open backups folder", true).clicked() {
+                let d = launcher::backups_dir(&data_dir());
+                let _ = std::fs::create_dir_all(&d);
+                open_path(&d);
+            }
+        });
+        ui.add_space(24.0);
     }
 
     fn confirm_action_dialog(&mut self, ctx: &egui::Context) {
@@ -1683,14 +1680,14 @@ impl App {
         }
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             self.job_bar(ui);
-            let edition = self.launcher_status.as_ref().and_then(|s| s.marker.as_ref()).map(|m| m.repo.eq_ignore_ascii_case(Channel::PicoTools.repo())).unwrap_or(false);
+            let edition = self.launcher_status.as_ref().and_then(|s| s.marker.as_ref()).map(|m| m.repo.eq_ignore_ascii_case(Channel::PicOs.repo())).unwrap_or(false);
             if !edition {
                 egui::Frame::new().fill(AMBER.linear_multiply(0.1)).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Scores and the publisher filter need the PicoTools edition of the launcher. Install it from").color(AMBER));
-                        if ui.link(RichText::new("Launcher").color(AMBER).strong()).clicked() {
-                            self.page = Page::Launcher;
+                        ui.label(RichText::new("Scores and the publisher filter need the PicOs edition of the launcher. Install it from").color(AMBER));
+                        if ui.link(RichText::new("Overview").color(AMBER).strong()).clicked() {
+                            self.page = Page::Overview;
                         }
                         ui.label(RichText::new("(other launchers just ignore the file).").color(AMBER));
                     });

@@ -17,7 +17,7 @@ pub struct Config {
     pub keep_backups: Option<usize>,
     #[serde(default)]
     pub launcher_channel: crate::launcher::Channel,
-    /// Look for a new PicoTools version when the window opens.
+    /// Look for a new PicOs version when the window opens.
     #[serde(default = "yes")]
     pub check_updates: bool,
     /// Back up the saves by themselves whenever a card is inserted.
@@ -34,11 +34,22 @@ pub fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    home().join("Documents").join("PicoTools")
+    let dir = home().join("Documents").join("PicOs");
+    // the app was called PicoTools: its folder, with the backups in it, moves over once
+    let old = home().join("Documents").join("PicoTools");
+    if !dir.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &dir);
+    }
+    dir
 }
 
 pub fn config_path() -> PathBuf {
-    data_dir().join("picotools.json")
+    let file = data_dir().join("picos.json");
+    let old = data_dir().join("picotools.json");
+    if !file.exists() && old.is_file() {
+        let _ = std::fs::rename(&old, &file);
+    }
+    file
 }
 
 impl Config {

@@ -251,7 +251,7 @@ pub fn card_info(card: &Path) -> CardInfo {
     }
 }
 
-/// `picotools scan`
+/// `picos scan`
 pub fn print_scan(card: &Path) -> Result<()> {
     let i = card_info(card);
     println!("Card: {}", card.display());

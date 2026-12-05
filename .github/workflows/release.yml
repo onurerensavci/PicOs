@@ -1,7 +1,7 @@
 name: Release
 
-# Publishing a release on GitHub builds PicoTools for Windows, Linux and macOS and attaches
-# the programs to it. PicoTools' self-update downloads them from the newest release.
+# Publishing a release on GitHub builds PicOs for Windows, Linux and macOS and attaches
+# the programs to it. PicOs' self-update downloads them from the newest release.
 on:
   release:
     types: [published]
@@ -17,14 +17,17 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            exe: target/release/picotools.exe
-            asset: picotools-windows-x64.exe
+            exe: target/release/picos.exe
+            asset: picos-windows-x64.exe
+            old: picotools-windows-x64.exe
           - os: ubuntu-22.04
-            exe: target/release/picotools
-            asset: picotools-linux-x64
+            exe: target/release/picos
+            asset: picos-linux-x64
+            old: picotools-linux-x64
           - os: macos-latest
-            exe: target/release/picotools
-            asset: picotools-macos
+            exe: target/release/picos
+            asset: picos-macos
+            old: picotools-macos
     runs-on: ${{ matrix.os }}
     # macOS runners can queue for a long time; a missing Mac build shouldn't fail the release
     continue-on-error: ${{ matrix.os == 'macos-latest' }}
@@ -41,12 +44,17 @@ jobs:
         run: cargo build --release
       - name: Rename
         shell: bash
-        run: cp "${{ matrix.exe }}" "${{ matrix.asset }}"
+        # also under its PicoTools name, which copies from before the rename update from
+        run: |
+          cp "${{ matrix.exe }}" "${{ matrix.asset }}"
+          cp "${{ matrix.exe }}" "${{ matrix.old }}"
       - name: Attach to release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.asset }}
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.old }}
       - name: Keep as artifact
         uses: actions/upload-artifact@v4
         with:

@@ -1,18 +1,18 @@
-<img src="assets/picotools-256.png" width="96" align="right" alt="PicoTools icon">
+<img src="assets/picos-256.png" width="96" align="right" alt="PicOs icon">
 
-# PicoTools
+# PicOs
 
 A small, free toolbox for the SD card of a Nintendo DS flashcart running **Pico Launcher** / Pico Loader
 (DSpico, R4 and other supported carts). One program, no installation.
 
 ## Download
 
-**Windows: [PicoTools for Windows (.exe)](https://github.com/onurerensavci/PicoTools/releases/latest/download/picotools-windows-x64.exe)**:
-one file, no installation. Save it anywhere (your Desktop is fine) and double-click it. PicoTools tells you when a new
+**Windows: [PicOs for Windows (.exe)](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe)**:
+one file, no installation. Save it anywhere (your Desktop is fine) and double-click it. PicOs tells you when a new
 version is out and updates itself with one click.
 
 Windows may show "Windows protected your PC" the first time, because the program isn't signed: click **More info**, then
-**Run anyway**. Linux builds are on the [releases page](https://github.com/onurerensavci/PicoTools/releases/latest).
+**Run anyway**. Linux builds are on the [releases page](https://github.com/onurerensavci/PicOs/releases/latest).
 
 | Page / command | What it does |
 |---|---|
@@ -24,8 +24,8 @@ Windows may show "Windows protected your PC" the first time, because the program
 | Overview · `cheats` | Installs a `usrcheat.dat` cheat database to `_pico`, where the launcher's cheat list (Y on a game) reads it |
 | Game selection · `select` | Fills the card with the best games from your own ROM archive, by Metacritic score (built in) or your own ranked list. Preview first, then apply |
 | Scores & publishers · `scores` | Writes `_pico/scores.txt`: the Metascore and publisher of every game on the card, for the launcher below |
-| Launcher · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask. Also sets the top screen colour fix for yellowed screens |
-| Settings · `self-update` | Updates PicoTools itself |
+| Overview · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask. Also sets the top screen colour fix for yellowed screens |
+| Settings · `self-update` | Updates PicOs itself |
 
 ![Overview](docs/overview.png)
 
@@ -37,12 +37,12 @@ Windows may show "Windows protected your PC" the first time, because the program
 |---|---|
 | ![Covers](docs/covers.png) | ![Selection](docs/selection.png) |
 
-PicoTools never downloads games. It only organises files you already have.
+PicOs never downloads games. It only organises files you already have.
 
-## The PicoTools edition of the launcher
+## The PicOs edition of the launcher
 
-The Launcher page can install either rasalopa's [Pico Launcher Enhanced](https://github.com/rasalopa/pico-launcher-enhanced)
-as released, or the **[PicoTools edition](https://github.com/onurerensavci/pico-launcher-enhanced)** (the default), which adds:
+The Launcher section of the overview can install either rasalopa's [Pico Launcher Enhanced](https://github.com/rasalopa/pico-launcher-enhanced)
+as released, or the **[PicOs edition](https://github.com/onurerensavci/pico-launcher-enhanced)** (the default), which adds:
 
 - the Metascore of the highlighted game on the top screen, green from 75, yellow from 50, red below;
 - a sort by score in display settings;
@@ -56,24 +56,24 @@ Both read `_pico/scores.txt`, which the Scores & publishers page writes. Run it 
 
 Installing a launcher only writes `_picoboot.nds` and the themes that come with it. Settings, play data, covers,
 scores, saves and Pico Loader are left alone, and the old `_picoboot.nds` is first copied to
-`Documents/PicoTools/LauncherBackups`.
+`Documents/PicOs/LauncherBackups`.
 
 ## Usage
 
 ```
-picotools scan
-picotools saves backup                      # to Documents/PicoTools/SaveBackups
-picotools saves backup --to "C:\Users\me\OneDrive\DS Saves"
-picotools covers
-picotools select --archive "D:\My DS dumps"                 # preview, built-in Metacritic ranking
-picotools select --archive "D:\My DS dumps" --apply         # do it
-picotools select --archive "D:\My DS dumps" --rank my_list.txt
-picotools scores                                            # write _pico/scores.txt
-picotools launcher status                                   # what is on the card, what is the latest
-picotools launcher update                                   # install the latest PicoTools edition
-picotools launcher update --channel official                # or rasalopa's release
-picotools launcher restore                                  # put the previous launcher back
-picotools self-update
+picos scan
+picos saves backup                      # to Documents/PicOs/SaveBackups
+picos saves backup --to "C:\Users\me\OneDrive\DS Saves"
+picos covers
+picos select --archive "D:\My DS dumps"                 # preview, built-in Metacritic ranking
+picos select --archive "D:\My DS dumps" --apply         # do it
+picos select --archive "D:\My DS dumps" --rank my_list.txt
+picos scores                                            # write _pico/scores.txt
+picos launcher status                                   # what is on the card, what is the latest
+picos launcher update                                   # install the latest PicOs edition
+picos launcher update --channel official                # or rasalopa's release
+picos launcher restore                                  # put the previous launcher back
+picos self-update
 ```
 
 The card is found automatically (any drive with a `_pico` folder); use `--sd F:\` to choose one.
@@ -88,7 +88,7 @@ The card is found automatically (any drive with a `_pico` folder); use `--sd F:\
 - The budget is: free space + games in the target folder - a safety margin (200 MB by default).
 - Only `.nds` files directly inside the target folder (`ROMs/DS` or `Games` by default) are removed.
   Save files, other folders, `_pico` and system files are never touched.
-- A removed game whose exact file is not in your archive is copied to `Documents/PicoTools/RemovedGames` first.
+- A removed game whose exact file is not in your archive is copied to `Documents/PicOs/RemovedGames` first.
 - Copies are written as `.part` and renamed after their size is verified.
 
 Without `--rank`, games are ranked by Metascore ([`data/metacritic.tsv`](data/metacritic.tsv), about 380 DS games;
@@ -109,7 +109,7 @@ cargo build --release
 ```
 
 Publishing a release on GitHub (tag `vX.Y.Z`, matching `version` in `Cargo.toml`) makes GitHub Actions build
-Windows, Linux and macOS programs and attach them to it. Every PicoTools then offers that version as an update.
+Windows, Linux and macOS programs and attach them to it. Every PicOs then offers that version as an update.
 
 ## Credits and licence
 
@@ -121,5 +121,5 @@ Windows, Linux and macOS programs and attach them to it. Every PicoTools then of
   [rasalopa](https://github.com/rasalopa/pico-launcher-enhanced) (Zlib licence).
 - Review scores are Metacritic Metascores; publishers come from the ROM headers.
 
-The rest of PicoTools is under the MIT licence (`LICENSE`). Because it includes PicoCover code, **PicoTools as a
+The rest of PicOs is under the MIT licence (`LICENSE`). Because it includes PicoCover code, **PicOs as a
 whole may only be used and shared for non-commercial purposes** (see `LICENSE-PicoCover`).

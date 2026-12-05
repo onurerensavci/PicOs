@@ -38,7 +38,7 @@ impl Release {
 
 fn client() -> Result<reqwest::blocking::Client> {
     Ok(reqwest::blocking::Client::builder()
-        .user_agent(concat!("PicoTools/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("PicOs/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(60))
         .build()?)
 }

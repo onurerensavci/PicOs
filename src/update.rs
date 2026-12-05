@@ -1,8 +1,8 @@
-//! PicoTools updates itself from its GitHub releases.
+//! PicOs updates itself from its GitHub releases.
 //!
 //! The new program is downloaded next to the running one, the running one is renamed out of
 //! the way (Windows allows renaming a running exe, not overwriting it), and the new one takes
-//! its name. The renamed old copy is removed the next time PicoTools starts.
+//! its name. The renamed old copy is removed the next time PicOs starts.
 
 use std::fs;
 use std::path::PathBuf;
@@ -12,11 +12,23 @@ use anyhow::{bail, Context, Result};
 use crate::github::{self, Asset, Release};
 use crate::util::Log;
 
-pub const REPO: &str = "onurerensavci/PicoTools";
+/// The repository was called PicoTools before; GitHub sends requests for that name here.
+pub const REPO: &str = "onurerensavci/PicOs";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The download for this computer.
 pub fn asset_name() -> &'static str {
+    if cfg!(windows) {
+        "picos-windows-x64.exe"
+    } else if cfg!(target_os = "macos") {
+        "picos-macos"
+    } else {
+        "picos-linux-x64"
+    }
+}
+
+/// The same download under the name it had while the app was called PicoTools.
+fn old_asset_name() -> &'static str {
     if cfg!(windows) {
         "picotools-windows-x64.exe"
     } else if cfg!(target_os = "macos") {
@@ -28,6 +40,7 @@ pub fn asset_name() -> &'static str {
 
 pub fn pick_asset(r: &Release) -> Option<&Asset> {
     r.assets.iter().find(|a| a.name.eq_ignore_ascii_case(asset_name()))
+        .or_else(|| r.assets.iter().find(|a| a.name.eq_ignore_ascii_case(old_asset_name())))
 }
 
 /// The latest release when it is newer than this program.
@@ -82,14 +95,14 @@ pub fn restart(exe: &std::path::Path) -> Result<()> {
 }
 
 pub fn run_cli(yes: bool) -> Result<()> {
-    println!("PicoTools {VERSION}");
+    println!("PicOs {VERSION}");
     match check()? {
         None => println!("You have the latest version."),
         Some(r) => {
             println!("New version: {} ({})", r.title(), r.date());
             if yes || crate::util::confirm("Update now?") {
                 apply(&r, &|s| println!("{s}"), &|_, _| {})?;
-                println!("Done. Start PicoTools again to use the new version.");
+                println!("Done. Start PicOs again to use the new version.");
             }
         }
     }

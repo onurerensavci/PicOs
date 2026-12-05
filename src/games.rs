@@ -1,4 +1,4 @@
-//! Data that ships inside PicoTools: Metacritic scores for DS games and the publisher
+//! Data that ships inside PicOs: Metacritic scores for DS games and the publisher
 //! names behind the maker codes in ROM headers.
 
 use std::collections::HashMap;

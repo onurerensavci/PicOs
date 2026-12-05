@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn trims_only_pure_padding() {
-        let dir = std::env::temp_dir().join(format!("picotools-trim-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("picos-trim-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let mb = 1024 * 1024;
         let padded = rom(&dir, "a.nds", 0x8000, &vec![0xFF; 2 * mb]);

@@ -1,4 +1,4 @@
-//! Writes `/_pico/scores.txt` for Pico Launcher (PicoTools edition): the Metascore and the
+//! Writes `/_pico/scores.txt` for Pico Launcher (PicOs edition): the Metascore and the
 //! publisher of every game on the card, so the launcher can show scores, sort by them and
 //! filter by publisher.
 //!
@@ -99,7 +99,7 @@ pub fn write(card: &Path, p: &Preview, backup_dir: &Path, log: Log) -> Result<Pa
         fs::copy(&path, &b).with_context(|| format!("backing up {}", path.display()))?;
         log(format!("Old scores.txt saved to {}", b.display()));
     }
-    let mut out = String::from("# score<TAB>file name<TAB>publisher  (written by PicoTools; \"-\" = no score)\r\n");
+    let mut out = String::from("# score<TAB>file name<TAB>publisher  (written by PicOs; \"-\" = no score)\r\n");
     for l in &p.lines {
         if l.score.is_none() && l.publisher.is_none() {
             continue;

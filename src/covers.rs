@@ -3,7 +3,7 @@
 //! The lookup order, GameTDB URL templates and the BMP conversion below are taken from
 //! PicoCover by Scaletta (https://github.com/Scaletta/PicoCover), licensed under
 //! CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/).
-//! Changes: merged into PicoTools, blocking client with a small fixed thread pool,
+//! Changes: merged into PicOs, blocking client with a small fixed thread pool,
 //! skips games that already have a cover unless `overwrite` is set.
 
 use std::path::Path;
@@ -60,7 +60,7 @@ pub fn run(card: &Path, overwrite: bool, threads: usize, log: Log, progress: Pro
     }
 
     let client = reqwest::blocking::Client::builder()
-        .user_agent(concat!("picotools/", env!("CARGO_PKG_VERSION"), " (+PicoCover)"))
+        .user_agent(concat!("picos/", env!("CARGO_PKG_VERSION"), " (+PicoCover)"))
         .timeout(Duration::from_secs(15))
         .build()?;
     let queue = Mutex::new(jobs);

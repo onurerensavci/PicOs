@@ -26,7 +26,7 @@ use clap::{Parser, Subcommand};
 use config::{data_dir, default_target, Config};
 
 #[derive(Parser)]
-#[command(name = "picotools", version, about = "SD card toolbox for Pico Launcher (Nintendo DS flashcarts). Run without a command for the window.")]
+#[command(name = "picos", version, about = "SD card toolbox for Pico Launcher (Nintendo DS flashcarts). Run without a command for the window.")]
 struct Cli {
     /// Card root (the folder that holds _pico). Detected automatically when omitted.
     #[arg(long, global = true)]
@@ -93,7 +93,7 @@ enum Cmd {
     Launcher {
         #[command(subcommand)]
         action: LauncherCmd,
-        /// picotools (scores + publisher filter, default) or official
+        /// picos (scores + publisher filter, default) or official
         #[arg(long, global = true)]
         channel: Option<String>,
     },
@@ -109,7 +109,7 @@ enum Cmd {
         /// The usrcheat.dat file to install
         file: PathBuf,
     },
-    /// Update PicoTools itself from GitHub
+    /// Update PicOs itself from GitHub
     SelfUpdate {
         #[arg(long)]
         yes: bool,
@@ -136,7 +136,7 @@ enum LauncherCmd {
 enum SavesCmd {
     /// Copy all save files into a dated backup folder
     Backup {
-        /// Backup folder (default: Documents/PicoTools/SaveBackups). Point it at a OneDrive/Google Drive folder for cloud copies.
+        /// Backup folder (default: Documents/PicOs/SaveBackups). Point it at a OneDrive/Google Drive folder for cloud copies.
         #[arg(long)]
         to: Option<PathBuf>,
         /// Number of backups to keep (0 = keep all)
@@ -246,7 +246,7 @@ fn run(cmd: Cmd, sd: Option<PathBuf>) -> Result<()> {
         Cmd::Scores { dry_run } => scores::run_cli(&card()?, dry_run, &data_dir().join("ScoresBackups")),
         Cmd::Launcher { action, channel } => {
             let ch = match channel {
-                Some(c) => launcher::Channel::parse(&c).ok_or_else(|| anyhow::anyhow!("unknown channel {c} (picotools or official)"))?,
+                Some(c) => launcher::Channel::parse(&c).ok_or_else(|| anyhow::anyhow!("unknown channel {c} (picos or official)"))?,
                 None => cfg.launcher_channel,
             };
             let (name, yes) = match action {
