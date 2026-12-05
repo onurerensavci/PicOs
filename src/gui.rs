@@ -1600,7 +1600,7 @@ impl App {
         if let Some(rel) = self.launcher_update() {
             // "picos-v1.12.0.11" is the fork's edition 11
             let parts: Vec<&str> = rel.tag_name.split('.').collect();
-            let label = if parts.len() >= 4 { format!("Launcher edition {}", parts[parts.len() - 1]) } else { format!("Launcher {}", rel.tag_name) };
+            let label = if parts.len() >= 4 { format!("PicOs {} Update Available", parts[parts.len() - 1]) } else { format!("Launcher {} Update Available", rel.tag_name) };
             if pill(ui, label, "A new launcher for your card. Click to install it (the current one is backed up first).") && !self.busy() {
                 self.page = Page::Overview;
                 self.confirm_launcher = true;
@@ -1608,7 +1608,7 @@ impl App {
             ui.add_space(6.0);
         }
         if let Some(rel) = self.app_update.clone() {
-            if pill(ui, format!("PicOs {}", rel.tag_name), "A new PicOs. Click to update now; it restarts by itself.") && !self.busy() {
+            if pill(ui, format!("PicOs app {} Update Available", rel.tag_name), "A new PicOs. Click to update now; it restarts by itself.") && !self.busy() {
                 self.start_self_update();
             }
         }

@@ -95,10 +95,13 @@ PicOs installs either rasalopa's [Pico Launcher Enhanced](https://github.com/ras
 
 - **Metascores** on the top screen, green from 75, yellow from 50, red below, and a sort by score;
 - **Menu → Publisher**: the publishers on your card, most games first; pick one to see only its games;
+- **search by name**: the magnifier in the app bar opens a keyboard, with the number of games found as you type;
 - a **battery light** and a **clock** in the app bar;
 - **Screen & options** behind the sliders button in display settings: brightness, dimming when idle, a colour fix for yellowed top screens, the clock, the selected game's cover as the top screen's background, and the game's language;
 - the **in-game exit** (hold L + Down + Start) on cards whose kernel does not tell the launcher where it is, such as the original R4, the DSTT and their clones;
 - three themes of its own: Skull Night, Synth Grid and Mint Paper.
+
+The launcher's readme has [a table of everything it adds](https://github.com/onurerensavci/pico-launcher-enhanced#what-this-edition-adds) over Pico Launcher and rasalopa's Enhanced.
 
 Scores and publishers come from `_pico/scores.txt`, which the Scores & publishers page writes; run it again after adding or
 renaming games. Installing a launcher only writes `_picoboot.nds` and its themes. Settings, play data, covers, scores, saves and
