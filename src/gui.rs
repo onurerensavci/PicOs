@@ -118,6 +118,8 @@ pub struct App {
     auto_plan: bool,
     launcher_status: Option<launcher::Status>,
     latest: Option<(Channel, Release)>,
+    /// The look for the newest launcher made with the update check at start.
+    launcher_check: Option<(Channel, Shared<Option<Release>>)>,
     launcher_backups: Vec<launcher::Backup>,
     confirm_launcher: bool,
     confirm_action: Option<Pending>,
@@ -126,7 +128,6 @@ pub struct App {
     update_check: Option<Shared<Option<Result<Option<Release>, String>>>>,
     app_update: Option<Release>,
     update_note: String,
-    hide_update_banner: bool,
     logo: Option<TextureHandle>,
     /// When the drives were last looked at for a card coming or going.
     last_poll: f64,
@@ -358,6 +359,7 @@ impl App {
             auto_plan: false,
             launcher_status: None,
             latest: None,
+            launcher_check: None,
             launcher_backups: launcher::list_backups(&data_dir()),
             confirm_launcher: false,
             confirm_action: None,
@@ -365,7 +367,6 @@ impl App {
             update_check: None,
             app_update: None,
             update_note: String::new(),
-            hide_update_banner: false,
             logo: logo_texture(&cc.egui_ctx),
             last_poll: 0.0,
             pending_auto_backup: false,
@@ -383,6 +384,10 @@ impl App {
         };
         if app.cfg.check_updates && std::env::var_os("PICOS_NO_UPDATE_CHECK").is_none() {
             app.start_update_check();
+        }
+        // for screenshots of the update badge: pretend this release is out
+        if let Ok(tag) = std::env::var("PICOS_DEMO_UPDATE") {
+            app.app_update = Some(Release { tag_name: tag, name: None, body: None, published_at: None, html_url: String::new(), assets: Vec::new() });
         }
         app.auto_plan = app.page == Page::Selection;
         app.detect();
@@ -680,9 +685,12 @@ impl App {
             });
     }
 
-    fn header(&self, ui: &mut Ui, title: &str, sub: &str) {
+    fn header(&mut self, ui: &mut Ui, title: &str, sub: &str) {
         ui.add_space(4.0);
-        ui.label(RichText::new(title).size(28.0).strong());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).size(28.0).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.update_badges(ui));
+        });
         ui.label(RichText::new(sub).size(14.5).color(MUTED));
         ui.add_space(14.0);
     }
@@ -1296,7 +1304,6 @@ impl eframe::App for App {
         self.log_panel(ctx);
         self.poll_update_check(ctx);
         self.poll_cards(ctx);
-        self.update_banner(ctx);
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(28, 22))).show(ctx, |ui| match self.page {
             Page::Overview => {
                 self.job_bar(ui);
@@ -1360,9 +1367,27 @@ impl App {
         });
         self.update_check = Some(slot);
         self.update_note = "Looking for a new version…".into();
+        // and the newest launcher of the chosen channel, for the badge
+        let ch = self.cfg.launcher_channel;
+        let lslot: Shared<Option<Release>> = Arc::new(Mutex::new(None));
+        let l2 = lslot.clone();
+        std::thread::spawn(move || {
+            if let Ok(r) = crate::github::latest_release(ch.repo()) {
+                *l2.lock().unwrap() = Some(r);
+            }
+        });
+        self.launcher_check = Some((ch, lslot));
     }
 
     fn poll_update_check(&mut self, ctx: &egui::Context) {
+        if let Some((ch, slot)) = self.launcher_check.clone() {
+            if let Some(r) = slot.lock().unwrap().take() {
+                self.launcher_check = None;
+                if self.latest.is_none() {
+                    self.latest = Some((ch, r));
+                }
+            }
+        }
         let Some(slot) = self.update_check.clone() else { return };
         let Some(r) = slot.lock().unwrap().take() else {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -1373,7 +1398,6 @@ impl App {
             Ok(Some(rel)) => {
                 self.update_note = format!("{} is available.", rel.title());
                 self.app_update = Some(rel);
-                self.hide_update_banner = false;
             }
             Ok(None) => self.update_note = format!("You have the latest version (v{}).", update::VERSION),
             Err(e) => self.update_note = format!("Could not check: {e}"),
@@ -1388,31 +1412,50 @@ impl App {
         self.spawn(JobKind::SelfUpdate, "Updating PicOs", move |log, prog| Ok(JobOutput::Restart(update::apply(&rel, log, prog)?)));
     }
 
-    fn update_banner(&mut self, ctx: &egui::Context) {
-        let Some(rel) = self.app_update.clone() else { return };
-        if self.hide_update_banner {
-            return;
+    /// The launcher on the card is behind the newest release of its channel, as far as
+    /// the last look at GitHub knows.
+    fn launcher_update(&self) -> Option<Release> {
+        let (ch, rel) = self.latest.clone()?;
+        if ch != self.cfg.launcher_channel || self.card.is_none() {
+            return None;
         }
-        egui::TopBottomPanel::top("update-banner")
-            .frame(egui::Frame::new().fill(ACCENT.linear_multiply(0.14)).inner_margin(Margin::symmetric(20, 10)).stroke(Stroke::new(1.0_f32, ACCENT.linear_multiply(0.4))))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("⬆").color(ACCENT).size(16.0));
-                    ui.label(RichText::new(format!("PicOs {} is available", rel.tag_name)).strong());
-                    ui.label(RichText::new(format!("you have v{}", update::VERSION)).color(MUTED));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("✕").color(MUTED)).frame(false)).on_hover_text("Hide until next start").clicked() {
-                            self.hide_update_banner = true;
-                        }
-                        if !rel.html_url.is_empty() {
-                            ui.hyperlink_to(RichText::new("What's new").color(BLUE), &rel.html_url);
-                        }
-                        if accent_button(ui, "  Update now  ", !self.busy()).clicked() {
-                            self.start_self_update();
-                        }
-                    });
-                });
-            });
+        let st = self.launcher_status.as_ref()?;
+        let current = st.marker.as_ref().map(|m| m.repo.eq_ignore_ascii_case(ch.repo()) && m.tag == rel.tag_name).unwrap_or(false);
+        (!current && launcher::pick_asset(&rel).is_some()).then_some(rel)
+    }
+
+    /// Top right of every page: a pill for each update there is, PicOs itself and the
+    /// launcher on the card, with a dot on it. A click starts that update.
+    fn update_badges(&mut self, ui: &mut Ui) {
+        let pill = |ui: &mut Ui, text: String, hover: &str| -> bool {
+            let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.5), TEXT);
+            let size = vec2(galley.size().x + 34.0, 30.0);
+            let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+            let p = ui.painter();
+            let fill = if resp.hovered() { ACCENT.linear_multiply(0.32) } else { ACCENT.linear_multiply(0.2) };
+            p.rect(r, CornerRadius::same(15), fill, Stroke::new(1.0_f32, ACCENT.linear_multiply(0.7)), egui::StrokeKind::Inside);
+            p.text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, "⬆", egui::FontId::proportional(13.5), ACCENT);
+            p.galley(r.left_center() + vec2(28.0, -galley.size().y / 2.0), galley, TEXT);
+            // the dot that says something is waiting
+            p.circle_filled(r.right_top() + vec2(-4.0, 4.0), 5.0, ACCENT);
+            p.circle_stroke(r.right_top() + vec2(-4.0, 4.0), 5.0, Stroke::new(2.0_f32, BG));
+            resp.on_hover_text(hover).clicked()
+        };
+        if let Some(rel) = self.launcher_update() {
+            // "picos-v1.12.0.11" is the fork's edition 11
+            let parts: Vec<&str> = rel.tag_name.split('.').collect();
+            let label = if parts.len() >= 4 { format!("Launcher edition {}", parts[parts.len() - 1]) } else { format!("Launcher {}", rel.tag_name) };
+            if pill(ui, label, "A new launcher for your card. Click to install it (the current one is backed up first).") && !self.busy() {
+                self.page = Page::Overview;
+                self.confirm_launcher = true;
+            }
+            ui.add_space(6.0);
+        }
+        if let Some(rel) = self.app_update.clone() {
+            if pill(ui, format!("PicOs {}", rel.tag_name), "A new PicOs. Click to update now; it restarts by itself.") && !self.busy() {
+                self.start_self_update();
+            }
+        }
     }
 
     fn updates_card(&mut self, ui: &mut Ui) {
@@ -1432,6 +1475,9 @@ impl App {
                 }
                 if self.app_update.is_some() && accent_button(ui, "  Update now  ", !self.busy()).clicked() {
                     self.start_self_update();
+                }
+                if let Some(url) = self.app_update.as_ref().map(|r| r.html_url.clone()).filter(|u| !u.is_empty()) {
+                    ui.hyperlink_to(RichText::new("What's new").color(BLUE), url);
                 }
                 if ui.checkbox(&mut self.cfg.check_updates, "Check when PicOs starts").changed() {
                     self.cfg.save();

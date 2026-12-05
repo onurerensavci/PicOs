@@ -1,64 +1,126 @@
-<img src="assets/picos-256.png" width="96" align="right" alt="PicOs icon">
+<div align="center">
+
+<img src="assets/picos-512.png" width="168" alt="PicOs">
 
 # PicOs
 
-A small, free toolbox for the SD card of a Nintendo DS flashcart running **Pico Launcher** / Pico Loader
-(DSpico, R4 and other supported carts). One program, no installation.
+**Your DS flashcart, sorted.**<br>
+Covers, save backups, a card full of the best games, review scores and launcher updates —
+one small app for the SD card of a Nintendo DS flashcart running **Pico Launcher**.
 
-## Download
+<a href="https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe"><img src="https://img.shields.io/badge/Download%20for%20Windows-FF5C7A?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+&nbsp;
+<a href="https://github.com/onurerensavci/PicOs/releases/latest"><img src="https://img.shields.io/github/v/release/onurerensavci/PicOs?style=for-the-badge&label=latest&color=1A1C24" alt="Latest release"></a>
 
-**Windows: [PicOs for Windows (.exe)](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe)**:
-one file, no installation. Save it anywhere (your Desktop is fine) and double-click it. PicOs tells you when a new
-version is out and updates itself with one click.
+<sub>One file, no installation · Windows, Linux and macOS · free for non-commercial use</sub>
 
-Windows may show "Windows protected your PC" the first time, because the program isn't signed: click **More info**, then
-**Run anyway**. Linux builds are on the [releases page](https://github.com/onurerensavci/PicOs/releases/latest).
+<br><br>
 
-| Page / command | What it does |
-|---|---|
-| Overview · `scan` | Free space, games per folder, the same game in several versions, missing covers, save files, Pico files and themes |
-| Covers · `covers` | Downloads missing covers from GameTDB and converts them to Pico Launcher's format, using [PicoCover](https://scaletta.github.io/PicoCover/)'s method |
-| Saves · `saves backup` | Copies every save file into a dated folder, skips it when nothing changed, keeps the last 30. Optionally does it by itself whenever the card is inserted |
-| Saves · `saves restore` | Puts a backup's saves back on the card, after backing up the ones that are there |
-| Overview · `trim` | Cuts the unused padding off the end of the game files to free space; only files that end in pure filler are touched |
-| Overview · `cheats` | Installs a `usrcheat.dat` cheat database to `_pico`, where the launcher's cheat list (Y on a game) reads it |
-| Game selection · `select` | Fills the card with the best games from your own ROM archive, by Metacritic score (built in) or your own ranked list. Preview first, then apply |
-| Scores & publishers · `scores` | Writes `_pico/scores.txt`: the Metascore and publisher of every game on the card, for the launcher below |
-| Overview · `launcher` | Installs and updates Pico Launcher on the card from GitHub releases, keeps a copy of the old one on your PC, and puts it back if you ask. Also sets the top screen colour fix for yellowed screens |
-| Settings · `self-update` | Updates PicOs itself |
+<img src="docs/overview.png" width="860" alt="PicOs overview">
 
-![Overview](docs/overview.png)
+</div>
 
-| Launcher | Scores & publishers |
-|---|---|
-| ![Launcher](docs/launcher.png) | ![Scores](docs/scores.png) |
+<br>
 
-| Covers | Game selection |
-|---|---|
-| ![Covers](docs/covers.png) | ![Selection](docs/selection.png) |
+## What it does
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+### 🖼 Covers
+Finds the games without box art and downloads it from GameTDB, already converted to Pico Launcher's format.
+
+</td>
+<td width="33%" valign="top">
+
+### 💾 Save backups
+Dated copies of every save, only when something changed. Can run by itself whenever the card goes in, and puts any backup back.
+
+</td>
+<td width="33%" valign="top">
+
+### ★ Best games first
+Fills the card from your own ROM archive by Metacritic score, keeping the games you have saves for. Preview first, then apply.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🏷 Scores & publishers
+Writes the Metascore and publisher of every game for the launcher: scores on the top screen, a sort by score, a publisher filter.
+
+</td>
+<td valign="top">
+
+### 🚀 Launcher updates
+Installs and updates Pico Launcher on the card from GitHub, keeps the old one on your PC, and tells you when a new one is out.
+
+</td>
+<td valign="top">
+
+### 🧰 Card tools
+Trims the padding off game files to free space, installs a cheat database, ejects the card safely.
+
+</td>
+</tr>
+</table>
 
 PicOs never downloads games. It only organises files you already have.
 
-## The PicOs edition of the launcher
+## Get started
 
-The Launcher section of the overview can install either rasalopa's [Pico Launcher Enhanced](https://github.com/rasalopa/pico-launcher-enhanced)
-as released, or the **[PicOs edition](https://github.com/onurerensavci/pico-launcher-enhanced)** (the default), which adds:
+1. **[Download PicOs](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe)** and double-click it. Windows may say "Windows protected your PC" the first time, because the program isn't signed: click **More info**, then **Run anyway**.
+2. **Insert your SD card.** PicOs finds it by itself (any drive with a `_pico` folder).
+3. **Pick what you need** from the sidebar. When a new PicOs or a new launcher is out, a badge shows up at the top right: click it to update.
 
-- the Metascore of the highlighted game on the top screen, green from 75, yellow from 50, red below;
-- a sort by score in display settings;
-- **Menu → Publisher**: a list of the publishers on your card, most games first; pick one to see only its games.
-- a battery light and a clock in the app bar;
-- **Display settings → sliders button**: brightness, dimming when idle, the top screen colour fix, the clock, the selected game's cover as the top screen's background, and the game's language;
-- the in-game exit on cards whose kernel does not tell the launcher where it is (original R4, DSTT and clones);
-- three themes: Skull Night, Synth Grid and Mint Paper.
+Linux and macOS builds are on the [releases page](https://github.com/onurerensavci/PicOs/releases/latest).
 
-Both read `_pico/scores.txt`, which the Scores & publishers page writes. Run it again after adding or renaming games.
+<table>
+<tr>
+<td width="50%"><img src="docs/covers.png" alt="Covers"></td>
+<td width="50%"><img src="docs/saves.png" alt="Saves"></td>
+</tr>
+<tr>
+<td><img src="docs/selection.png" alt="Game selection"></td>
+<td><img src="docs/scores.png" alt="Scores and publishers"></td>
+</tr>
+</table>
 
-Installing a launcher only writes `_picoboot.nds` and the themes that come with it. Settings, play data, covers,
-scores, saves and Pico Loader are left alone, and the old `_picoboot.nds` is first copied to
-`Documents/PicOs/LauncherBackups`.
+## The PicOs edition of Pico Launcher
 
-## Usage
+PicOs installs either rasalopa's [Pico Launcher Enhanced](https://github.com/rasalopa/pico-launcher-enhanced) as released, or the
+**[PicOs edition](https://github.com/onurerensavci/pico-launcher-enhanced)** (the default), which adds on the DS:
+
+- **Metascores** on the top screen, green from 75, yellow from 50, red below, and a sort by score;
+- **Menu → Publisher**: the publishers on your card, most games first; pick one to see only its games;
+- a **battery light** and a **clock** in the app bar;
+- **Screen & options** behind the sliders button in display settings: brightness, dimming when idle, a colour fix for yellowed top screens, the clock, the selected game's cover as the top screen's background, and the game's language;
+- the **in-game exit** (hold L + Down + Start) on cards whose kernel does not tell the launcher where it is, such as the original R4, the DSTT and their clones;
+- three themes of its own: Skull Night, Synth Grid and Mint Paper.
+
+Scores and publishers come from `_pico/scores.txt`, which the Scores & publishers page writes; run it again after adding or
+renaming games. Installing a launcher only writes `_picoboot.nds` and its themes. Settings, play data, covers, scores, saves and
+Pico Loader are left alone, and the old `_picoboot.nds` is first copied to `Documents/PicOs/LauncherBackups`.
+
+## Command line
+
+Every page is also a command:
+
+| Page | Command | What it does |
+|---|---|---|
+| Overview | `scan` | Free space, games per folder, the same game in several versions, missing covers, save files, Pico files and themes |
+| Overview | `launcher` | Installs, updates and restores Pico Launcher on the card, and sets the top screen colour fix |
+| Overview | `trim` | Cuts the unused padding off the end of game files; only files that end in pure filler are touched |
+| Overview | `cheats` | Installs a `usrcheat.dat` cheat database to `_pico`, where the launcher's cheat list (Y on a game) reads it |
+| Covers | `covers` | Downloads missing covers from GameTDB using [PicoCover](https://scaletta.github.io/PicoCover/)'s method |
+| Saves | `saves backup` / `saves restore` | Dated backups that skip unchanged saves and keep the last 30; restore backs up the card first |
+| Game selection | `select` | Fills the card with the best games from your archive, by Metacritic score or your own ranked list |
+| Scores & publishers | `scores` | Writes `_pico/scores.txt` with the Metascore and publisher of every game |
+| Settings | `self-update` | Updates PicOs itself |
+
+### Examples
 
 ```
 picos scan
@@ -123,3 +185,10 @@ Windows, Linux and macOS programs and attach them to it. Every PicOs then offers
 
 The rest of PicOs is under the MIT licence (`LICENSE`). Because it includes PicoCover code, **PicOs as a
 whole may only be used and shared for non-commercial purposes** (see `LICENSE-PicoCover`).
+
+<br>
+
+<div align="center">
+<img src="assets/maker.png" width="88" alt="Onur Eren Savcı, pixel portrait"><br>
+<sub>Made by <a href="https://github.com/onurerensavci">Onur Eren Savcı</a></sub>
+</div>

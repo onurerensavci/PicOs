@@ -1,6 +1,6 @@
 [package]
 name = "picos"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "SD card toolbox for Pico Launcher on Nintendo DS flashcarts: covers, save backups, game selection, review scores and launcher updates"
 license = "MIT AND CC-BY-NC-4.0"
