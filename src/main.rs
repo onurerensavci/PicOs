@@ -15,6 +15,7 @@ mod update;
 mod gui;
 mod saves;
 mod sd;
+mod themes;
 mod select;
 mod util;
 

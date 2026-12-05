@@ -190,7 +190,7 @@ pub struct CardInfo {
     pub no_code: Vec<Rom>,
     pub missing_covers: Vec<Rom>,
     pub pico_files: Vec<PicoFile>,
-    pub themes: Vec<String>,
+    pub themes: Vec<crate::themes::Theme>,
 }
 
 impl CardInfo {
@@ -218,10 +218,7 @@ pub fn card_info(card: &Path) -> CardInfo {
     for f in ["picoLoader7.bin", "picoLoader9.bin", "aplist.bin", "savelist.bin", "patchlist.bin", "settings.json"] {
         pico_files.push(pico_file(&pico.join(f), &format!("_pico/{f}")));
     }
-    let mut themes: Vec<String> = std::fs::read_dir(pico.join("themes"))
-        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-        .unwrap_or_default();
-    themes.sort();
+    let themes = crate::themes::list(card);
 
     let mut per: BTreeMap<String, (usize, u64)> = BTreeMap::new();
     for r in &roms {
@@ -263,7 +260,7 @@ pub fn print_scan(card: &Path) -> Result<()> {
             None => println!("  {}: MISSING", f.label),
         }
     }
-    println!("  themes: {}", if i.themes.is_empty() { "-".into() } else { i.themes.join(", ") });
+    println!("  themes: {}", if i.themes.is_empty() { "-".into() } else { i.themes.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ") });
     println!("\nDS games: {} ({})", i.roms.len(), human(i.rom_size()));
     for (d, n, s) in &i.per_dir {
         println!("  {d}: {n} games, {}", human(*s));

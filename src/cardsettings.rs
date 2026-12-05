@@ -22,6 +22,10 @@ pub fn get_u64(card: &Path, key: &str) -> Option<u64> {
     read(card).get(key).and_then(|v| v.as_u64())
 }
 
+pub fn get_str(card: &Path, key: &str) -> Option<String> {
+    read(card).get(key).and_then(|v| v.as_str()).map(String::from)
+}
+
 /// Sets `key` to `value`, or removes it for None.
 pub fn set(card: &Path, key: &str, value: Option<Value>) -> Result<()> {
     let mut m = read(card);

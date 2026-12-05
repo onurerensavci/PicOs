@@ -14,7 +14,7 @@ use crate::github::Release;
 use crate::launcher::{self, Channel};
 use crate::scores::{self, Preview};
 use crate::update;
-use crate::{cheats, trim};
+use crate::{cheats, themes, trim};
 use crate::saves::{self, BackupInfo};
 use crate::sd::{self, cover_path, CardInfo, Rom};
 use crate::select::{self, Plan};
@@ -120,6 +120,8 @@ pub struct App {
     latest: Option<(Channel, Release)>,
     /// The look for the newest launcher made with the update check at start.
     launcher_check: Option<(Channel, Shared<Option<Release>>)>,
+    /// Small pictures of the themes on the card, made when the themes card first opens.
+    theme_previews: std::collections::HashMap<PathBuf, Option<TextureHandle>>,
     launcher_backups: Vec<launcher::Backup>,
     confirm_launcher: bool,
     confirm_action: Option<Pending>,
@@ -360,6 +362,7 @@ impl App {
             launcher_status: None,
             latest: None,
             launcher_check: None,
+            theme_previews: Default::default(),
             launcher_backups: launcher::list_backups(&data_dir()),
             confirm_launcher: false,
             confirm_action: None,
@@ -821,16 +824,6 @@ impl App {
                         });
                     });
                 }
-                ui.add_space(8.0);
-                ui.label(RichText::new("Themes").color(MUTED).size(13.0));
-                ui.horizontal_wrapped(|ui| {
-                    if i.themes.is_empty() {
-                        ui.label(RichText::new("none").color(MUTED));
-                    }
-                    for t in &i.themes {
-                        chip(ui, t, BLUE);
-                    }
-                });
             });
             card(&mut cols[1], |ui| {
                 section_title(ui, "Folders");
@@ -856,6 +849,8 @@ impl App {
                 }
             });
         });
+        ui.add_space(12.0);
+        self.themes_card(ui, i);
         ui.add_space(12.0);
         card(ui, |ui| {
             section_title(ui, "Card tools");
@@ -1410,6 +1405,167 @@ impl App {
             return;
         }
         self.spawn(JobKind::SelfUpdate, "Updating PicOs", move |log, prog| Ok(JobOutput::Restart(update::apply(&rel, log, prog)?)));
+    }
+
+    /// The themes on the card, folded away until opened: a tile each with a small picture
+    /// of its top screen, the one in use marked, a click to switch, and where to get more.
+    fn themes_card(&mut self, ui: &mut Ui, i: &CardInfo) {
+        let current = themes::current(&i.root);
+        let in_use = current.as_deref().and_then(|c| i.themes.iter().find(|t| t.folder.eq_ignore_ascii_case(c)));
+        card(ui, |ui| {
+            let id = ui.make_persistent_id("themes-card");
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+            let open = state.is_open();
+            // the whole header row opens and closes it
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+            if resp.clicked() {
+                state.toggle(ui);
+            }
+            let p = ui.painter();
+            if resp.hovered() {
+                p.rect_filled(r.expand(4.0), CornerRadius::same(8), CARD_HI);
+            }
+            // the arrow, drawn: the font has no triangles
+            let c = r.left_center() + vec2(6.0, 0.0);
+            let pts = if open {
+                vec![c + vec2(-5.0, -3.0), c + vec2(5.0, -3.0), c + vec2(0.0, 4.0)]
+            } else {
+                vec![c + vec2(-3.0, -5.0), c + vec2(4.0, 0.0), c + vec2(-3.0, 5.0)]
+            };
+            p.add(egui::Shape::convex_polygon(pts, MUTED, Stroke::NONE));
+            let title = p.layout_no_wrap("Themes".into(), FontId::proportional(17.0), TEXT);
+            let tw = title.size().x;
+            p.galley(r.left_center() + vec2(22.0, -title.size().y / 2.0), title, TEXT);
+            let count = p.layout_no_wrap(format!("{} on the card", i.themes.len()), FontId::proportional(13.0), MUTED);
+            let cw = count.size().x;
+            p.galley(r.left_center() + vec2(32.0 + tw, -count.size().y / 2.0), count, MUTED);
+            if let Some(t) = in_use {
+                let text = p.layout_no_wrap(format!("In use: {}", t.name), FontId::proportional(13.0), TEAL);
+                let pill = egui::Rect::from_min_size(r.left_center() + vec2(48.0 + tw + cw, -11.0), vec2(text.size().x + 18.0, 22.0));
+                p.rect_filled(pill, CornerRadius::same(11), TEAL.linear_multiply(0.15));
+                p.galley(pill.left_center() + vec2(9.0, -text.size().y / 2.0), text, TEAL);
+            }
+            let hint = if open { "Hide" } else { "Show" };
+            p.text(r.right_center(), Align2::RIGHT_CENTER, hint, FontId::proportional(13.0), BLUE);
+            state.store(ui.ctx());
+
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false).show_body_unindented(ui, |ui| {
+                ui.add_space(10.0);
+                if i.themes.is_empty() {
+                    ui.label(RichText::new("No themes in _pico/themes yet. Get some from the links below.").color(MUTED));
+                }
+                // as many tiles a row as fit, each as wide as the row allows
+                let avail = ui.available_width();
+                const GAP: f32 = 10.0;
+                const PAD: f32 = 16.0;
+                let cols = (((avail + GAP) / (150.0 + PAD + GAP)).floor() as usize).max(1);
+                let tile = ((avail - GAP * (cols - 1) as f32) / cols as f32 - PAD).floor();
+                let mut pick: Option<String> = None;
+                for row in i.themes.chunks(cols) {
+                  ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                    for t in row {
+                        let is_current = in_use.map(|c| c.folder == t.folder).unwrap_or(false);
+                        let tex = self.theme_previews.entry(t.dir.clone()).or_insert_with(|| {
+                            themes::preview(t).map(|(w, h, px)| ui.ctx().load_texture(format!("theme-{}", t.folder), egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR))
+                        }).clone();
+                        egui::Frame::new()
+                            .fill(CARD_HI)
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::same(8))
+                            .stroke(Stroke::new(if is_current { 2.0_f32 } else { 1.0_f32 }, if is_current { TEAL } else { STROKE }))
+                            .show(ui, |ui| {
+                                ui.set_width(tile);
+                                ui.vertical(|ui| {
+                                    let (pr, _) = ui.allocate_exact_size(vec2(tile, tile * 0.75), Sense::hover());
+                                    let p = ui.painter();
+                                    let [cr, cg, cb] = t.color;
+                                    let accent = Color32::from_rgb(cr, cg, cb);
+                                    match &tex {
+                                        Some(tex) => {
+                                            p.image(tex.id(), pr, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                                        }
+                                        None => {
+                                            // a Material theme: its colour on its surface
+                                            let surface = if t.dark { Color32::from_rgb(0x1c, 0x1b, 0x22) } else { Color32::from_rgb(0xf4, 0xf1, 0xf8) };
+                                            p.rect_filled(pr, CornerRadius::same(6), surface);
+                                            let bar = egui::Rect::from_min_size(pr.min + vec2(10.0, 12.0), vec2(tile - 20.0, 18.0));
+                                            p.rect_filled(bar, CornerRadius::same(9), accent);
+                                            for k in 0..3 {
+                                                let c = egui::Rect::from_min_size(pr.min + vec2(10.0 + k as f32 * 46.0, 42.0), vec2(40.0, 56.0));
+                                                p.rect_filled(c, CornerRadius::same(6), accent.linear_multiply(if k == 0 { 0.9 } else { 0.35 }));
+                                            }
+                                        }
+                                    }
+                                    p.rect_stroke(pr, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_black_alpha(90)), egui::StrokeKind::Inside);
+                                    if is_current {
+                                        let badge = egui::Rect::from_min_size(pr.right_top() + vec2(-62.0, 6.0), vec2(56.0, 20.0));
+                                        p.rect_filled(badge, CornerRadius::same(10), TEAL);
+                                        p.text(badge.center(), Align2::CENTER_CENTER, "In use", FontId::proportional(12.0), BG);
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.add(egui::Label::new(RichText::new(&t.name).size(14.0).strong()).truncate());
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(if t.custom { "Custom" } else { "Material" }).size(12.0).color(MUTED));
+                                        if t.music {
+                                            ui.label(RichText::new("♪ music").size(12.0).color(MUTED));
+                                        }
+                                    });
+                                    if let Some(a) = &t.author {
+                                        ui.add(egui::Label::new(RichText::new(format!("by {a}")).size(12.0).color(MUTED)).truncate());
+                                    }
+                                    ui.add_space(4.0);
+                                    if is_current {
+                                        ui.add_enabled(false, egui::Button::new(RichText::new("In use").size(13.0)).min_size(vec2(tile, 28.0)));
+                                    } else if ui.add(egui::Button::new(RichText::new("Use this theme").size(13.0)).min_size(vec2(tile, 28.0)).fill(CARD)).on_hover_text("Writes it to _pico/settings.json; the launcher shows it next time it starts").clicked() {
+                                        pick = Some(t.folder.clone());
+                                    }
+                                });
+                            });
+                    }
+                  });
+                  ui.add_space(GAP);
+                }
+                if let Some(folder) = pick {
+                    let now = ui.ctx().input(|x| x.time);
+                    self.toast = Some(match themes::set_current(&i.root, &folder) {
+                        Ok(()) => (format!("Theme set to {folder}. It shows the next time the launcher starts."), TEAL, now),
+                        Err(e) => (format!("{e:#}"), RED, now),
+                    });
+                }
+
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Get more themes").size(15.0).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if soft_button(ui, "🗀  Open themes folder", true).on_hover_text("Unzip a theme into its own folder here").clicked() {
+                            let dir = i.root.join("_pico").join("themes");
+                            let _ = std::fs::create_dir_all(&dir);
+                            open_path(&dir);
+                        }
+                    });
+                });
+                ui.label(RichText::new("Unzip a theme into its own folder in _pico/themes, then pick it here or in the launcher's display settings.").size(12.5).color(MUTED));
+                ui.add_space(8.0);
+                let w = ((avail - GAP) / 2.0).floor();
+                for row in themes::LINKS.chunks(2) {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+                        for (title, url, about) in row {
+                            egui::Frame::new().fill(BG).corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(12, 10)).stroke(Stroke::new(1.0_f32, STROKE)).show(ui, |ui| {
+                                ui.set_width(w - 26.0);
+                                ui.set_max_width(w - 26.0);
+                                ui.vertical(|ui| {
+                                    ui.hyperlink_to(RichText::new(format!("{title}  ↗")).size(14.0).strong().color(BLUE), *url);
+                                    ui.label(RichText::new(*about).size(12.5).color(MUTED));
+                                });
+                            });
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
+        });
     }
 
     /// The launcher on the card is behind the newest release of its channel, as far as
