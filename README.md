@@ -8,7 +8,11 @@
 Covers, save backups, a card full of the best games, review scores and launcher updates —
 one small app for the SD card of a Nintendo DS flashcart running **Pico Launcher**.
 
-<a href="https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe"><img src="https://img.shields.io/badge/Download%20for%20Windows-FF5C7A?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+<a href="https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe"><img src="https://img.shields.io/badge/Windows-FF5C7A?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
+&nbsp;
+<a href="https://github.com/onurerensavci/PicOs/releases/latest/download/picos-macos"><img src="https://img.shields.io/badge/macOS-FF5C7A?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a>
+&nbsp;
+<a href="https://github.com/onurerensavci/PicOs/releases/latest/download/picos-linux-x64"><img src="https://img.shields.io/badge/Linux-FF5C7A?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux"></a>
 &nbsp;
 <a href="https://github.com/onurerensavci/PicOs/releases/latest"><img src="https://img.shields.io/github/v/release/onurerensavci/PicOs?style=for-the-badge&label=latest&color=1A1C24" alt="Latest release"></a>
 
@@ -71,11 +75,18 @@ PicOs never downloads games. It only organises files you already have.
 
 ## Get started
 
-1. **[Download PicOs](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe)** and double-click it. Windows may say "Windows protected your PC" the first time, because the program isn't signed: click **More info**, then **Run anyway**.
+1. **Download PicOs** for your computer and start it:
+
+   | | Download | First start |
+   | --- | --- | --- |
+   | **Windows** | [picos-windows-x64.exe](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-windows-x64.exe) | Double-click it. Windows may say "Windows protected your PC" because the program isn't signed: click **More info**, then **Run anyway**. |
+   | **macOS** (Apple silicon, M1 and later) | [picos-macos](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-macos) | In Terminal, in the folder you saved it to: `chmod +x picos-macos && xattr -d com.apple.quarantine picos-macos && ./picos-macos`. The second step lets macOS open a program that isn't signed. |
+   | **Linux** (x64) | [picos-linux-x64](https://github.com/onurerensavci/PicOs/releases/latest/download/picos-linux-x64) | `chmod +x picos-linux-x64 && ./picos-linux-x64`, or mark it executable in your file manager and double-click it. It uses GTK 3 for file dialogs, which desktop distributions have. |
+
 2. **Insert your SD card.** PicOs finds it by itself (any drive with a `_pico` folder).
 3. **Pick what you need** from the sidebar. When a new PicOs or a new launcher is out, a badge shows up at the top right: click it to update.
 
-Linux and macOS builds are on the [releases page](https://github.com/onurerensavci/PicOs/releases/latest).
+Every version is on the [releases page](https://github.com/onurerensavci/PicOs/releases). PicOs updates itself on all three systems.
 
 <table>
 <tr>
