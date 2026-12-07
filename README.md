@@ -1,4 +1,4 @@
-https://github.com/user-attachments/assets/c1b5c67b-a6f1-41f1-b7b4-58b411681acd
+<video src="https://github.com/user-attachments/assets/c1b5c67b-a6f1-41f1-b7b4-58b411681acd" width="100%" controls muted autoplay loop playsinline></video>
 
 <div align="center">
 
