@@ -1,4 +1,6 @@
-https://github.com/user-attachments/assets/c08066a5-4a69-4610-888c-57987708646d
+https://github.com/user-attachments/assets/9945781c-5747-449f-a709-ddb38535b41a
+
+<p align="center"><sub><b>Watch PicOs in 17 seconds</b></sub></p>
 
 <div align="center">
 
